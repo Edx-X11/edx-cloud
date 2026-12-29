@@ -1,8 +1,9 @@
 name: Publish wiki
 
 # Copies wiki/*.md to the repository's GitHub wiki whenever they change on main.
-# The wiki must exist first: open the Wiki tab once and save any page.
+# The wiki must exist first: open the Wiki tab once and save any page, and this runs by itself.
 on:
+  gollum:
   push:
     branches: [main]
     paths: ['wiki/**']
