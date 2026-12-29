@@ -1,0 +1,6 @@
+/dist/
+/_site/
+/edx-drive
+*.apk
+*.ipa
+*.jks

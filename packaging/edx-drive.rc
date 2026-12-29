@@ -1,0 +1,19 @@
+#!/bin/sh
+# PROVIDE: edx_drive
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# In /etc/rc.conf: edx_drive_enable="YES" and edx_drive_runas="yourname"
+. /etc/rc.subr
+name=edx_drive
+rcvar=edx_drive_enable
+load_rc_config $name
+: ${edx_drive_enable:=NO}
+: ${edx_drive_runas:=nobody}
+: ${edx_drive_data:=/var/db/edx-drive}
+: ${edx_drive_files:=/var/db/edx-drive/files}
+pidfile=/var/run/edx_drive.pid
+command=/usr/sbin/daemon
+command_args="-f -P ${pidfile} -u ${edx_drive_runas} /usr/local/bin/edx-drive serve --data ${edx_drive_data} --files ${edx_drive_files}"
+start_precmd="install -d -o ${edx_drive_runas} -m 700 ${edx_drive_data}"
+run_rc_command "$1"

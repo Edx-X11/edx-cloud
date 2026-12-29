@@ -1,0 +1,68 @@
+name: CI
+
+# Every push and pull request: the tests on each system, the website, then every download.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: false }
+      - run: go vet ./...
+      - name: Tidy
+        if: runner.os == 'Linux'
+        run: test -z "$(gofmt -l .)"
+      - name: Tests, watching for races
+        if: runner.os != 'Windows'
+        run: go test -race ./...
+      - name: Tests
+        if: runner.os == 'Windows'
+        run: go test ./...
+
+  freebsd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: false }
+      - name: Build the tests here, to run there
+        run: |
+          mkdir -p fb
+          for p in $(go list ./internal/...); do GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go test -c -o fb/$(basename $p).test $p; done
+          GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -o fb/edx-drive ./cmd/edx-drive
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          run: |
+            cd fb
+            for t in *.test; do echo "== $t"; ./$t || exit 1; done
+            ./edx-drive version
+
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 site/build.py --out _site --repo "${GITHUB_REPOSITORY}"
+
+  package:
+    uses: ./.github/workflows/package.yml
+    with:
+      version: 0.0.${{ github.run_number }}
+    secrets: inherit

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=EDX Drive
+Comment=Your files, on all your devices
+Exec=edx-drive
+Icon=edx-drive
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+Keywords=files;cloud;share;sync;

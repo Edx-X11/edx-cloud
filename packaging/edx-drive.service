@@ -1,0 +1,10 @@
+[Unit]
+Description=EDX Drive
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/edx-drive serve
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

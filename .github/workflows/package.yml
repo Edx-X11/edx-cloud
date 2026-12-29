@@ -1,0 +1,155 @@
+name: Package
+
+# Builds every download: Windows, macOS, Linux, FreeBSD, Android and iOS. Used by CI and by releases.
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  LD: -s -w -X github.com/Edx-X11/edx-cloud/internal/drive.Version=${{ inputs.version }}
+
+jobs:
+  computers:
+    runs-on: ubuntu-latest
+    env:
+      V: ${{ inputs.version }}
+      CGO_ENABLED: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: false }
+      - name: An icon for Windows
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq binutils-mingw-w64-x86-64 imagemagick
+          convert internal/drive/web/icon-512.png -define icon:auto-resize=256,64,48,32,16 /tmp/drive.ico
+          echo '1 ICON "/tmp/drive.ico"' > /tmp/drive.rc
+          x86_64-w64-mingw32-windres /tmp/drive.rc -O coff -o cmd/edx-drive/icon_windows_amd64.syso
+      - name: Windows
+        run: |
+          mkdir -p dist
+          for a in amd64:x64 arm64:arm64; do
+            d="w/EDX Drive"; rm -rf w; mkdir -p "$d"
+            GOOS=windows GOARCH=${a%:*} go build -trimpath -ldflags "$LD -H windowsgui" -o "$d/EDX Drive.exe" ./cmd/edx-drive
+            GOOS=windows GOARCH=${a%:*} go build -trimpath -ldflags "$LD" -o "$d/edx-drive-cli.exe" ./cmd/edx-drive
+            cp LICENSE packaging/README.txt "$d/"
+            (cd w && zip -qr "../dist/EDX-Drive-$V-windows-${a#*:}.zip" "EDX Drive")
+          done
+      - name: Linux and FreeBSD
+        run: |
+          for t in linux/amd64/x86_64 linux/arm64/arm64 linux/arm/armv7 freebsd/amd64/x86_64 freebsd/arm64/arm64; do
+            IFS=/ read -r os arch name <<< "$t"
+            d=w/edx-drive; rm -rf w; mkdir -p $d
+            GOOS=$os GOARCH=$arch GOARM=7 go build -trimpath -ldflags "$LD" -o $d/edx-drive ./cmd/edx-drive
+            cp LICENSE packaging/README.txt packaging/edx-drive.desktop $d/; cp internal/drive/web/icon-512.png $d/edx-drive.png
+            [ $os = freebsd ] && cp packaging/edx-drive.rc $d/
+            [ $os = linux ] && cp packaging/edx-drive.service $d/
+            tar -C w --owner=0 --group=0 -czf "dist/EDX-Drive-$V-$os-$name.tar.gz" edx-drive
+            [ $os = linux ] || continue
+            deb=$arch; [ $arch = arm ] && deb=armhf
+            r=deb; rm -rf $r; mkdir -p $r/DEBIAN $r/usr/bin $r/usr/share/{applications,doc/edx-drive,icons/hicolor/512x512/apps} $r/usr/lib/systemd/user
+            cp $d/edx-drive $r/usr/bin/; cp packaging/edx-drive.desktop $r/usr/share/applications/; cp packaging/edx-drive.service $r/usr/lib/systemd/user/
+            cp internal/drive/web/icon-512.png $r/usr/share/icons/hicolor/512x512/apps/edx-drive.png; cp LICENSE $r/usr/share/doc/edx-drive/copyright
+            printf 'Package: edx-drive\nVersion: %s\nArchitecture: %s\nMaintainer: Maddie/Matta <142403504+Edx-X11@users.noreply.github.com>\nSection: net\nPriority: optional\nRecommends: xdg-utils\nHomepage: https://github.com/Edx-X11/edx-cloud\nDescription: Your files, on all your devices\n A file manager and storage manager in the browser, with sharing across devices.\n' "$V" $deb > $r/DEBIAN/control
+            dpkg-deb --root-owner-group --build $r "dist/edx-drive_${V}_$deb.deb"
+          done
+      - name: Try the .deb
+        run: |
+          sudo apt-get install -y "./dist/edx-drive_${V}_amd64.deb"
+          edx-drive version | grep -F "$V"
+          edx-drive serve --data /tmp/d --files /tmp/f > /tmp/log & sleep 3
+          curl -fsk https://127.0.0.1:8443/api/hello | grep -F "EDX Drive"
+      - uses: actions/upload-artifact@v4
+        with: { name: computers, path: dist/* }
+
+  mac:
+    runs-on: macos-15
+    env:
+      V: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: false }
+      - name: One app for both kinds of Mac
+        run: |
+          mkdir -p dist
+          for a in amd64 arm64; do CGO_ENABLED=1 GOARCH=$a CGO_CFLAGS=-mmacosx-version-min=12.0 CGO_LDFLAGS=-mmacosx-version-min=12.0 go build -trimpath -ldflags "$LD" -o drive-$a ./cmd/edx-drive; done
+          A="stage/EDX Drive.app/Contents"; mkdir -p "$A/MacOS" "$A/Resources" i.iconset
+          lipo -create -output "$A/MacOS/edx-drive" drive-amd64 drive-arm64
+          for s in 16 32 128 256; do sips -z $s $s internal/drive/web/icon-512.png --out i.iconset/icon_${s}x${s}.png >/dev/null; sips -z $((s*2)) $((s*2)) internal/drive/web/icon-512.png --out i.iconset/icon_${s}x${s}@2x.png >/dev/null; done
+          iconutil -c icns i.iconset -o "$A/Resources/drive.icns"
+          sed "s/@VERSION@/$V/" packaging/Info.plist > "$A/Info.plist"; plutil -lint "$A/Info.plist"
+          codesign --force --deep -s - "stage/EDX Drive.app"
+          ln -s /Applications stage/Applications
+          hdiutil create -volname "EDX Drive" -srcfolder stage -ov -format UDZO "dist/EDX-Drive-$V-mac.dmg"
+      - name: Try it
+        run: |
+          D="stage/EDX Drive.app/Contents/MacOS/edx-drive"; "$D" version | grep -F "$V"
+          "$D" serve --data /tmp/d --files /tmp/f > /tmp/log & sleep 4
+          curl -fsk https://127.0.0.1:8443/api/hello | grep -F "EDX Drive"
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: dist/* }
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      V: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: false }
+      - name: Build the APK
+        env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > "$RUNNER_TEMP/key.jks"; export ANDROID_KEYSTORE="$RUNNER_TEMP/key.jks" ANDROID_KEY_ALIAS=edx; fi
+          mobile/android/build.sh "$V" "dist/EDX-Drive-$V-android.apk"
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: dist/*.apk }
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Open it on an Android phone (an emulator)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: bash mobile/android/try.sh dist/EDX-Drive-${{ inputs.version }}-android.apk
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: android-screens, path: screens/, if-no-files-found: ignore }
+
+  ios:
+    runs-on: macos-15
+    env:
+      V: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: false }
+      - name: Build the IPA
+        run: mobile/ios/build.sh "$V" "$PWD/dist/EDX-Drive-$V-ios-unsigned.ipa"
+      - uses: actions/upload-artifact@v4
+        with: { name: ios, path: dist/*.ipa }
+      - name: Open it on an iPhone (the simulator)
+        run: |
+          mobile/ios/build.sh "$V" "$PWD/sim/EDXDrive.app" sim
+          bash mobile/ios/try.sh "$PWD/sim/EDXDrive.app"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: ios-screens, path: screens/, if-no-files-found: ignore }

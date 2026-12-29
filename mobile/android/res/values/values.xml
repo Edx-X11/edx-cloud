@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="night">#160C12</color>
+    <string name="app">EDX Drive</string>
+    <style name="Drive" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:colorAccent">#E7A3AD</item>
+        <item name="android:statusBarColor">@color/night</item>
+        <item name="android:navigationBarColor">#0F080C</item>
+    </style>
+</resources>
