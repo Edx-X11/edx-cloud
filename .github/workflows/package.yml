@@ -34,7 +34,7 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -yq binutils-mingw-w64-x86-64 imagemagick
           convert internal/drive/web/icon-512.png -define icon:auto-resize=256,64,48,32,16 /tmp/drive.ico
           echo '1 ICON "/tmp/drive.ico"' > /tmp/drive.rc
-          x86_64-w64-mingw32-windres /tmp/drive.rc -O coff -o cmd/edx-drive/icon_windows_amd64.syso
+          x86_64-w64-mingw32-windres --preprocessor=gcc --preprocessor-arg=-E --preprocessor-arg=-xc-header --preprocessor-arg=-DRC_INVOKED /tmp/drive.rc -O coff -o cmd/edx-drive/icon_windows_amd64.syso
       - name: Windows
         run: |
           mkdir -p dist

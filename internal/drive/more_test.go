@@ -48,20 +48,20 @@ func tryDrive(t *testing.T, w *world, c netdrive.Config) {
 	if d.Mkdir(ctx, "ä b") == nil {
 		t.Error("made a folder that's there")
 	}
-	is(d.Put(ctx, "ä b/c#d%20/big ?.bin", int64(len(big)), strings.NewReader(big)))
+	is(d.Put(ctx, "ä b/c#d%20/big &+.bin", int64(len(big)), strings.NewReader(big)))
 	is(d.Put(ctx, "empty", 0, strings.NewReader("")))
 	is(d.Put(ctx, "empty", 3, strings.NewReader("now")))
-	if w.read("ä b/c#d%20/big ?.bin") != big || w.read("empty") != "now" {
+	if w.read("ä b/c#d%20/big &+.bin") != big || w.read("empty") != "now" {
 		t.Fatal("not what was sent")
 	}
 	l, err := d.List(ctx, "ä b/c#d%20")
 	is(err)
-	if len(l) != 1 || l[0].Name != "big ?.bin" || l[0].Size != int64(len(big)) || time.Since(l[0].Mod) > time.Hour || l[0].Dir {
+	if len(l) != 1 || l[0].Name != "big &+.bin" || l[0].Size != int64(len(big)) || time.Since(l[0].Mod) > time.Hour || l[0].Dir {
 		t.Error(l)
 	}
 	n := network{d}
 	for from, want := range map[int64]string{0: big, 299_990: "0123456789"} {
-		r, size, err := d.Open(ctx, "ä b/c#d%20/big ?.bin", from)
+		r, size, err := d.Open(ctx, "ä b/c#d%20/big &+.bin", from)
 		is(err)
 		b := make([]byte, 0, len(big))
 		buf := make([]byte, 4096)

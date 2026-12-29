@@ -4,10 +4,11 @@
 #   mobile/android/build.sh VERSION OUT.apk
 # Signs with ANDROID_KEYSTORE (a file), ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, or a throwaway key without them.
 set -euo pipefail
+version=${1:?version} out=$(realpath -m "${2:?output}")
 cd "$(dirname "$0")"
-version=${1:?version} out=$(realpath -m "${2:?output}") root=$(realpath ../..)
+root=$(realpath ../..)
 sdk=${ANDROID_HOME:?set ANDROID_HOME}
-tools=$(ls -d "$sdk"/build-tools/*/ | grep -v -- - | sort -V | tail -1)
+tools=$(ls -d "$sdk"/build-tools/*/ | grep -E '/[0-9.]+/$' | sort -V | tail -1)
 platform=$(ls -d "$sdk"/platforms/android-[0-9]* | grep -E 'android-[0-9]+$' | sort -V | tail -1)
 ndk=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$(ls -d "$sdk"/ndk/* | sort -V | tail -1)}}
 clang=$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/bin | head -1)

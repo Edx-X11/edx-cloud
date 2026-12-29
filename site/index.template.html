@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EDX Drive: your files on all your devices, from your own computer</title>
+<meta name="description" content="EDX Drive is a free, open-source file manager and personal cloud for Windows, Mac, Linux, FreeBSD, Android and iPhone. Share, sync and send files from your own computer.">
+<meta name="theme-color" content="#0f080c">
+<meta property="og:title" content="EDX Drive">
+<meta property="og:description" content="Your files on all your devices, from your own computer. Free and open source.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{ADDRESS}}">
+<meta property="og:image" content="{{ADDRESS}}static/img/photos.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="{{ADDRESS}}">
+{{JSONLD}}
+<script>try{if(localStorage.getItem("edx-theme")==="light")document.documentElement.dataset.theme="light"}catch(e){}</script>
+<link rel="icon" href="static/icon-192.png">
+<link rel="stylesheet" href="static/site.css">
+<link rel="stylesheet" href="static/edx-load.css">
+<script src="static/edx-load.js"></script>
+</head>
+<body>
+<div class="edx-load" aria-hidden="true"><img src="static/edx-logo.png" width="112" height="112" alt=""><p>EDX Drive<span>by E_DX</span></p><b><i></i></b></div>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="./"><img src="static/edx-logo.png" width="34" height="34" alt="">EDX Drive</a>
+  <nav aria-label="Site"><a href="#share">Sharing</a> &nbsp; <a href="#sync">Sync</a> &nbsp; <a href="#download">Download</a> &nbsp; <a href="{{WIKI}}">Wiki</a> &nbsp; <a href="{{GITHUB}}">GitHub</a></nav>
+  <button id="theme" type="button">Day</button>
+</div></header>
+<main id="main">
+<div class="wrap hero">
+  <div>
+    <h1>Your files, on all your devices, from your own computer.</h1>
+    <p class="lede">EDX Drive turns any computer or phone into a drive the rest of your devices can open. There's no company in the middle, no account to make and no monthly bill.</p>
+    <div class="cta">{{BUTTONS}}<a class="btn" href="#download">All downloads</a></div>
+    <p class="fine">{{VERSION}} Free and open source. Windows, Mac, Linux, FreeBSD, Android and iPhone.</p>
+  </div>
+  <div class="shots"><img class="shot" src="static/img/photos.jpg" width="1800" height="1125" alt="EDX Drive showing a folder of photos as pictures, with locations and tools down the side"><img class="shot phone" src="static/img/phone.jpg" width="780" height="1560" alt="The same folder on a phone"></div>
+</div>
+<div class="wrap">
+<section>
+  <h2>One place for everything you keep</h2>
+  <p>Folders, USB disks, cloud drives and other computers sit side by side. Move things between them, look at photos, films, music and PDFs, and edit text files, all in the browser.</p>
+  <div class="three">
+    <div><h3>Clouds you already have</h3><p>Finds the folders OneDrive, Google Drive, Dropbox and iCloud Drive keep on your computer. The first three can also be signed in to directly, with a free app ID from each.</p></div>
+    <div><h3>Network drives</h3><p>Opens a NAS or Nextcloud over WebDAV, any FTP server, a connected Windows share, or another EDX Drive.</p></div>
+    <div><h3>What's filling it up</h3><p>See what takes the most room, find files you have twice, and get back anything deleted in the last 30 days.</p></div>
+  </div>
+</section>
+<section id="share" class="two">
+  <div>
+    <h2>Send it with a short code</h2>
+    <p>Choose files, get a code like <code>42-amber-otter</code>, and type it in on the other device. The files go straight across, encrypted, and the code works once.</p>
+    <p>On your own network your devices find each other by themselves. Trust one and its files are always accepted: it's known by its key, so nothing else can pretend to be it. EDX Drive can swap files with the LocalSend app too.</p>
+    <p>For everyone else, make a link: with a password, an end date or a number of downloads, or as a drop box people can only add to.</p>
+  </div>
+  <img class="shot" src="static/img/code.jpg" width="1800" height="1125" loading="lazy" alt="A code ready to type in on another device">
+</section>
+<section id="sync" class="two flip">
+  <div>
+    <h2>Folders that keep themselves in step</h2>
+    <p>Sync two ways, or back up one way without ever deleting, between any two places: your laptop and the NAS, a phone and a USB disk, one cloud and another.</p>
+    <p>If a file changes on both sides, both are kept. If most of one side vanishes, because a disk was unplugged, it stops and asks.</p>
+  </div>
+  <img class="shot" src="static/img/sync.jpg" width="1800" height="1125" loading="lazy" alt="Two jobs: photos backed up every hour, and documents synced both ways">
+</section>
+<section>
+  <h2>From anywhere, when you say so</h2>
+  <p>It starts closed: nobody else can open it until you make a password. One switch asks your router to let you in from outside, and shuts the door again when EDX Drive stops.</p>
+  <div class="three">
+    <div><h3>Encrypted all the way</h3><p>Everything between devices goes over HTTPS. Bring your own certificate if you have a domain, and browsers won't warn about the one it makes for itself.</p></div>
+    <div><h3>Two-step sign-in</h3><p>A code from your phone as well as the password, and separate passwords for programs. Wrong guesses are slowed right down.</p></div>
+    <div><h3>People see what you choose</h3><p>Give each person their own sign-in, and decide which locations they can look at or change.</p></div>
+  </div>
+  <p class="fine">It can't be reached from outside if your internet provider shares one address between homes. The wiki says <a href="{{WIKI}}/From-Anywhere">how to tell, and what to do</a>.</p>
+</section>
+<section id="download">
+  <h2>Download</h2>
+  <p>{{VERSION}} Pick the one for your device. It's a single small program, with nothing else to install.</p>
+  <table><tbody>{{ROWS}}</tbody></table>
+  <p class="fine" style="margin-top:16px">Windows and Mac ask before opening it the first time, because it isn't signed with a paid certificate: <a href="{{WIKI}}/Installing">here's what to click</a>. Older versions and checksums are on the <a href="{{RELEASES}}">releases page</a>.</p>
+</section>
+<section>
+  <h2>Questions</h2>
+  <details><summary>Where are my files kept?</summary><p>Where they are now. EDX Drive opens the folders you choose and doesn't copy them anywhere unless you ask it to.</p></details>
+  <details><summary>Does the computer have to be on?</summary><p>Yes. Your devices are reaching that computer, so it needs to be awake with EDX Drive running. A Raspberry Pi or an old laptop is enough.</p></details>
+  <details><summary>Why does my browser warn me the first time?</summary><p>The drive makes its own certificate, and browsers only know ones from big authorities. Check that the fingerprint matches the one in Settings, or use your own certificate.</p></details>
+  <details><summary>Does it work on iPhone?</summary><p>Yes, with two limits from Apple. The app has to be put on with a sideloading app, and other devices can only reach the phone while EDX Drive is open on it. Any iPhone can use a drive that's running elsewhere from Safari, with nothing installed.</p></details>
+  <details><summary>Does it track me?</summary><p>No. It has no account, no adverts and nothing that reports back.</p></details>
+</section>
+</div>
+</main>
+<footer><div class="wrap"><p>EDX Drive, made by <a href="https://maddie.etworks.xyz/">Maddie/Matta (E_DX)</a>. Themed with <a href="https://rose.etworks.xyz/">E_DX Rose</a>. <a href="{{GITHUB}}">Source</a> · <a href="{{WIKI}}">Wiki</a> · <a href="{{GITHUB}}/issues">Issues</a> · <a href="{{GITHUB}}/blob/main/LICENSE">MIT licence</a></p><p>More by E_DX: <a href="https://quill.etworks.xyz/">EDX Quill</a>, <a href="https://rbi.etworks.xyz/">RBI Archive</a>, <a href="https://weather.etworks.xyz/">EDX Live Weather</a>, <a href="https://etworks.xyz/">everything else</a>.</p></div></footer>
+<script src="static/site.js" defer></script>
+</body>
+</html>
