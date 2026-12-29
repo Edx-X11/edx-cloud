@@ -11,4 +11,6 @@ ok=
 for i in $(seq 60); do if curl -fsk --max-time 3 https://127.0.0.1:8443/api/hello; then ok=1; break; fi; sleep 1; done
 sleep 10
 xcrun simctl io "$id" screenshot screens/ios.png
+sips -Z 1000 screens/ios.png --out screens/small.png >/dev/null
+set +x; echo PICTURE; base64 -b 4000 -i screens/small.png; echo ENDPICTURE; set -x
 [ -n "$ok" ] || { xcrun simctl spawn "$id" log show --last 3m --predicate 'process == "EDXDrive"' | tail -60; exit 1; }
