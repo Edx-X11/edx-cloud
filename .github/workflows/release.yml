@@ -1,0 +1,54 @@
+name: Release
+
+# Every change to EDX Drive on main that passes its tests becomes a release for every system.
+# Versions are <series>.<build>: the series is in the VERSION file.
+on:
+  push:
+    branches: [main]
+    paths: ['cmd/**', 'internal/**', 'mobile/**', 'packaging/**', 'go.mod', 'VERSION', '.github/workflows/release.yml', '.github/workflows/package.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod, cache: false }
+      - run: go vet ./... && go test ./...
+      - id: v
+        run: echo "version=$(tr -d '[:space:]' < VERSION).${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: version
+    uses: ./.github/workflows/package.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    secrets: inherit
+
+  publish:
+    needs: [version, package]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts }
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir release
+          cp artifacts/{computers,mac,android,ios}/* release/
+          (cd release && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          sed "s/@V@/$V/g" packaging/release-notes.md > notes.md
+          gh release create "v$V" release/* --title "EDX Drive $V" --notes-file notes.md --generate-notes --latest
