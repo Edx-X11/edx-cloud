@@ -221,7 +221,7 @@ var (
 )
 
 func (a *App) hasAdmin() bool {
-	return slices.ContainsFunc(a.cfg.Users, func(u User) bool { return u.Admin })
+	return slices.ContainsFunc(a.cfg.Users, func(u User) bool { return u.Admin && u.Password != "" })
 }
 
 // edit changes the settings and saves them, or puts them back if they can't be saved.

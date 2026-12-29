@@ -350,3 +350,96 @@ func TestNetworkLocation(t *testing.T) {
 	near.here.must(428, "POST", "/api/net", m{"url": "http://127.0.0.1:1/"})
 	near.here.must(400, "POST", "/api/net", m{"url": "file:///etc"})
 }
+
+func TestInvites(t *testing.T) {
+	w := start(t)
+	w.write("a.txt", "hello")
+	w.here.must(400, "POST", "/api/users/invite", m{"name": "Sam"}) // somebody has to be in charge first
+	rose := w.user("Rose", "password", true, nil)
+	inv := func(q m) (s string) {
+		json.Unmarshal([]byte(rose.must(200, "POST", "/api/users/invite", q)), &s)
+		return
+	}
+	link := inv(m{"name": "Sam", "access": m{w.loc: "read"}})
+	sam := newClient(t, w.remote)
+	sam.must(401, "POST", "/api/login", m{"name": "Sam", "password": ""})
+	if s := sam.must(200, "POST", "/api/join", m{"token": link}); !strings.Contains(s, "Sam") {
+		t.Error(s)
+	}
+	sam.must(400, "POST", "/api/join", m{"token": link, "password": "short"})
+	sam.must(200, "POST", "/api/join", m{"token": link, "password": "my own words"})
+	sam.must(200, "GET", "/api/list"+w.at(""), nil)
+	sam.must(403, "POST", "/api/users/invite", m{"name": "Pat"})
+	sam.must(404, "POST", "/api/join", m{"token": link, "password": "another go"})
+	sam.must(404, "POST", "/api/join", m{"token": ""})
+	rose.must(400, "POST", "/api/users/invite", m{"name": "sam"})
+	// a link for a new password: the old one works until it's used, and then nothing does but the new
+	again := inv(m{"name": "Sam", "again": true})
+	sam.must(200, "GET", "/api/state", nil)
+	other := newClient(t, w.remote)
+	other.must(200, "POST", "/api/join", m{"token": again, "password": "brand new words"})
+	sam.must(401, "GET", "/api/state", nil)
+	// an old one is no good
+	late := inv(m{"name": "Sam", "again": true})
+	w.mu.Lock()
+	w.cfg.user("Sam").Until = time.Now().Add(-time.Minute)
+	w.mu.Unlock()
+	other.must(404, "POST", "/api/join", m{"token": late, "password": "brand new words"})
+	b, _ := os.ReadFile(filepath.Join(w.dir, "config.json"))
+	if strings.Contains(string(b), late) {
+		t.Error("the link itself is kept")
+	}
+}
+
+func TestEveryoneNeedsTwoSteps(t *testing.T) {
+	w := start(t)
+	rose := w.user("Rose", "password", true, nil)
+	sam := w.user("Sam", "password", false, m{w.loc: "write"})
+	rose.must(400, "POST", "/api/settings", m{"needTOTP": true}) // or she'd shut herself out
+	turnOn := func(c *client, who string) {
+		t.Helper()
+		var q struct{ Secret string }
+		json.Unmarshal([]byte(c.must(200, "POST", "/api/me/totp", m{"do": "start", "for": who})), &q)
+		c.must(200, "POST", "/api/me/totp", m{"do": "on", "for": who, "secret": q.Secret, "code": totp(q.Secret, time.Now().Unix()/30)})
+	}
+	turnOn(w.here, "Rose") // the owner at the computer can, for anyone
+	rose.must(200, "POST", "/api/settings", m{"needTOTP": true})
+	sam.must(403, "GET", "/api/list"+w.at(""), nil)
+	sam.must(403, "PUT", "/api/upload"+w.at("x", "id", "1", "offset", "0", "total", "1"), "x")
+	if s := sam.must(200, "GET", "/api/state", nil); !strings.Contains(s, `"held":true`) || strings.Contains(s, "locations") {
+		t.Error(s)
+	}
+	if _, err := w.appSignIn(t.Context(), "test", "Sam", "password"); err == nil {
+		t.Error("programs get in without")
+	}
+	turnOn(sam, "Rose") // naming somebody else changes only his own
+	if w.cfg.user("Sam").TOTP == "" {
+		t.Error("it went to the wrong person")
+	}
+	sam.must(200, "GET", "/api/list"+w.at(""), nil)
+	sam.must(400, "POST", "/api/me/totp", m{"do": "off", "password": "password"})
+}
+
+func TestSignedInDevices(t *testing.T) {
+	w := start(t)
+	one := w.user("Rose", "password", true, nil)
+	pat := w.user("Pat", "password", true, nil)
+	two := newClient(t, w.remote)
+	two.must(200, "POST", "/api/login", m{"name": "rose", "password": "password"})
+	var l []struct {
+		ID   string
+		This bool
+	}
+	json.Unmarshal([]byte(one.must(200, "GET", "/api/me/sessions", nil)), &l)
+	if len(l) != 2 || l[0].This == l[1].This {
+		t.Fatal(l)
+	}
+	for _, s := range l {
+		pat.must(200, "POST", "/api/me/sessions", m{"id": s.ID}) // not his to end
+	}
+	two.must(200, "GET", "/api/state", nil)
+	one.must(200, "POST", "/api/me/sessions", m{"others": true})
+	two.must(401, "GET", "/api/state", nil)
+	one.must(200, "GET", "/api/state", nil)
+	pat.must(200, "GET", "/api/state", nil)
+}

@@ -102,6 +102,10 @@ func (a *App) handler(here bool) http.Handler {
 				fail(w, 403, "that didn't come from EDX Drive's page")
 				return
 			}
+			if a.held(u) && !slices.Contains([]string{"/api/state", "/api/me/totp", "/api/qr", "/api/events"}, r.URL.Path) {
+				fail(w, 403, "set up two-step sign-in first")
+				return
+			}
 			if admin && !u.Admin {
 				fail(w, 403, "only an admin can do that")
 				return
@@ -159,6 +163,7 @@ func (a *App) handler(here bool) http.Handler {
 		a.note(r, u, "signed in")
 		answer(w, true)
 	})
+	m.HandleFunc("POST /api/join", a.join)
 	m.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(cookieName); err == nil && r.Header.Get("X-EDX") != "" {
 			a.mu.Lock()
@@ -227,7 +232,19 @@ func (a *App) handler(here bool) http.Handler {
 
 // ----------------------------------------------------------------------------------------------- state
 
+// held says whether somebody has to set up two-step sign-in before anything else.
+func (a *App) held(u *User) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.cfg.NeedTOTP && u.Name != "" && u.TOTP == ""
+}
+
 func (a *App) state(u *User, here bool) map[string]any {
+	if a.held(u) {
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+		return map[string]any{"held": true, "name": a.cfg.Name, "user": u.Name, "version": Version}
+	}
 	reach := a.Reach()
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -287,11 +304,12 @@ func (a *App) state(u *User, here bool) map[string]any {
 			Name   string            `json:"name"`
 			Admin  bool              `json:"admin"`
 			TOTP   bool              `json:"totp"`
+			Waits  bool              `json:"waits"` // invited, and hasn't chosen a password
 			Access map[string]string `json:"access"`
 		}
 		people := []person{}
 		for _, x := range a.cfg.Users {
-			people = append(people, person{x.Name, x.Admin, x.TOTP != "", x.Access})
+			people = append(people, person{x.Name, x.Admin, x.TOTP != "", x.Password == "", x.Access})
 		}
 		keys := map[string]bool{}
 		for k, v := range a.cfg.Keys {
@@ -307,7 +325,7 @@ func (a *App) state(u *User, here bool) map[string]any {
 		a.certs.mu.Unlock()
 		out["settings"] = map[string]any{"name": a.cfg.Name, "port": a.cfg.Port, "anywhere": a.cfg.Anywhere, "address": a.cfg.Address, "cert": a.cfg.Cert, "key": a.cfg.Key,
 			"certProblem": certErr, "atLogin": a.login, "nearby": a.cfg.Nearby, "nearbyProblem": a.nearbyErr, "pin": a.cfg.PIN, "autoTake": a.cfg.AutoTake, "inbox": a.cfg.Inbox, "trusted": a.cfg.Trusted,
-			"localSend": a.cfg.LocalSend, "localSendProblem": a.sendErr, "ftp": a.cfg.FTP, "ftpPort": a.cfg.FTPPort, "ftpPlain": a.cfg.FTPPlain, "ftpProblem": a.ftpErr}
+			"needTOTP": a.cfg.NeedTOTP, "localSend": a.cfg.LocalSend, "localSendProblem": a.sendErr, "ftp": a.cfg.FTP, "ftpPort": a.cfg.FTPPort, "ftpPlain": a.cfg.FTPPlain, "ftpProblem": a.ftpErr}
 	}
 	return out
 }
@@ -1149,7 +1167,7 @@ func (a *App) adminRoutes(in func(string, bool, handler), here bool) {
 			Name, Address, Cert, Key, PIN, Inbox *string
 			Port, FTPPort                        *int
 			Anywhere, Nearby, AutoTake           *bool
-			LocalSend, FTP, FTPPlain             *bool
+			LocalSend, FTP, FTPPlain, NeedTOTP   *bool
 			Forget                               *string
 		}
 		if !read(w, r, &q) {
@@ -1173,6 +1191,9 @@ func (a *App) adminRoutes(in func(string, bool, handler), here bool) {
 					s := strings.TrimSpace(*v)
 					*to = string([]rune(s)[:min(most, len([]rune(s)))])
 				}
+			}
+			if q.NeedTOTP != nil && *q.NeedTOTP && u.Name != "" && u.TOTP == "" {
+				return errors.New("turn on your own two-step sign-in first")
 			}
 			if q.Name != nil && strings.TrimSpace(*q.Name) == "" {
 				return errors.New("this device needs a name")
@@ -1207,7 +1228,7 @@ func (a *App) adminRoutes(in func(string, bool, handler), here bool) {
 			set(&c.Key, q.Key, 1000)
 			set(&c.PIN, q.PIN, 32)
 			set(&c.Inbox, q.Inbox, 64)
-			for to, v := range map[*bool]*bool{&c.Anywhere: q.Anywhere, &c.Nearby: q.Nearby, &c.AutoTake: q.AutoTake, &c.LocalSend: q.LocalSend, &c.FTP: q.FTP, &c.FTPPlain: q.FTPPlain} {
+			for to, v := range map[*bool]*bool{&c.Anywhere: q.Anywhere, &c.Nearby: q.Nearby, &c.AutoTake: q.AutoTake, &c.LocalSend: q.LocalSend, &c.FTP: q.FTP, &c.FTPPlain: q.FTPPlain, &c.NeedTOTP: q.NeedTOTP} {
 				if v != nil {
 					*to = *v
 				}

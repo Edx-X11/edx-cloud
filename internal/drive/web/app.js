@@ -15,12 +15,14 @@ const to = (...parts) => "#/" + parts.map(p => String(p).split("/").map(encodeUR
 // ------------------------------------------------------------------------------------------------ start
 
 async function start() {
+  if (location.hash.startsWith("#/join/")) { document.getElementById("load").classList.add("gone"); return joining(location.hash.slice(7)); }
   try { S = await call("GET", "/api/state"); }
   catch (e) {
     if (e.code === 401) return gate(await call("GET", "/api/hello"));
     fill(app, h("div.gate", h("div.box", h("p.empty", e.message), h("button.main", { onclick: () => location.reload() }, "Try again"))));
     return;
   } finally { document.getElementById("load").classList.add("gone"); }
+  if (S.held) return held();
   side = h("nav.side", { "aria-label": "Places" }); page = h("main.page"); tabs = h("nav.tabs", { "aria-label": "Sections" });
   fill(app, h("div.frame", side, page, tabs));
   drops();
@@ -28,6 +30,27 @@ async function start() {
   listen();
   if (S.here && !S.ready && !remember("welcomed")) welcome();
   go();
+}
+
+// an invite: they choose their own password, and nobody else ever sees it
+async function joining(token) {
+  const box = (...k) => fill(app, h("div.gate", h("div.box", h("img", { src: "/edx-logo.png", alt: "" }), k)));
+  const away = () => { location.hash = ""; location.reload(); };
+  let to; try { to = await call("POST", "/api/join", { token }); } catch (e) { return box(h("h1", "That invite doesn't work"), h("p", e.message), h("button.main", { onclick: away }, "Go to sign in")); }
+  document.title = "Join " + to.drive;
+  box(h("h1", "Hello, " + to.name), h("p", { style: "text-align:center" }, `You've been invited to ${to.drive}. Choose a password that only you know.`),
+    h("form", { async onsubmit(e) {
+      e.preventDefault(); const f = e.target, bad = f.querySelector(".bad"), b = f.querySelector("button");
+      if (f.password.value !== f.again.value) { bad.textContent = "Those two aren't the same."; return f.again.select(); }
+      b.disabled = true;
+      try { await call("POST", "/api/join", { token, password: f.password.value }); away(); } catch (x) { bad.textContent = x.message; } finally { b.disabled = false; }
+    } }, h("input", { name: "username", value: to.name, autocomplete: "username", hidden: true }), field("Password", "password", { type: "password", minlength: 8, required: true, autocomplete: "new-password" }, "At least 8 characters. Your phone can make a strong one and remember it."), field("The same again", "again", { type: "password", required: true, autocomplete: "new-password" }), h("p.bad", { role: "alert" }), h("button.main", "Join")));
+  app.querySelector("[name=password]").focus();
+}
+function held() {
+  document.title = "Two-step sign-in";
+  fill(app, h("div.gate", h("div.box", h("img", { src: "/edx-logo.png", alt: "" }), h("h1", "One more step"), h("p", `${S.name} asks everyone for a code from their phone as well as a password. You need an authenticator app, such as Google Authenticator.`),
+    h("button.main", { onclick: tried(async () => { if (await twoSteps()) location.reload(); }) }, "Set it up"), h("button.plain", { onclick: tried(async () => { await call("POST", "/api/logout", {}); location.reload(); }) }, "Sign out"))));
 }
 
 function gate(hello) {
@@ -457,6 +480,18 @@ async function connect(kind) {
   await ask("Sign in to " + clouds[kind], [h("p", "Their page opens in a new tab. Sign in there and allow EDX Drive, then come back."), h("p", h("a.btn.main", { href: r.url, target: "_blank", rel: "noopener" }, "Open " + clouds[kind]))], null);
 }
 
+async function invite() {
+  const some = S.locations.map(l => h("label.field", h("span", l.name), h("select", { name: "loc-" + l.id }, [["", "Can't see it"], ["read", "Can look"], ["write", "Can change"]].map(([v, t]) => h("option", { value: v }, t)))));
+  let token, name;
+  const ok = await ask("Invite someone", [h("p.dim", "They get a link and a QR code, and choose their own password."), field("Their name", "name", { required: true, maxlength: 60, autocomplete: "off" }), some], "Make invite", { onsubmit: async f => {
+    const access = {}; for (const l of S.locations) if (f["loc-" + l.id]) access[l.id] = f["loc-" + l.id];
+    name = f.name.trim(); token = await call("POST", "/api/users/invite", { name, access }); return true;
+  } });
+  if (ok) { await refresh(); go(true); await showInvite(name, token); }
+}
+const inviteLink = async (name, again) => showInvite(name, await call("POST", "/api/users/invite", { name, again }));
+const showInvite = (name, token) => ask("Invite for " + name, [h("p", "They scan this with their phone's camera, or open the link. It works once, for 48 hours" + (S.reach.url ? "." : ", on your own network.")), linkBox(bestBase() + "/#/join/" + token), h("p.dim", { style: "margin-top:12px" }, "Their browser warns about the certificate first. On an iPhone: Show Details, then visit this website. Only give this to " + name + ": whoever opens it first gets in.")], null);
+
 async function person(u) {
   const boxes = S.locations.map(l => h("label.field", h("span", l.name), h("select", { name: "loc-" + l.id }, [["", "Can't see it"], ["read", "Can look"], ["write", "Can change"]].map(([v, t]) => h("option", { value: v, selected: (u?.access?.[l.id] || "") === v }, t)))));
   const some = h("div", boxes); const first = !S.ready;
@@ -471,16 +506,22 @@ async function settings() {
   const tick = (label, note, k, on) => h("label.tick", h("input", { type: "checkbox", checked: !!on, async onchange(e) { const b = e.target; try { await set({ [k]: b.checked }); await refresh(); b.blur(); go(true); } catch (x) { b.checked = !b.checked; oops(x); } } }), h("span", label, h("small", note)));
   const theme = h("div.card", h("h2", "Look"), h("div.row", [["", "Night"], ["light", "Day"]].map(([v, t]) => h(((document.documentElement.dataset.theme || "") === v ? "button.main" : "button"), { onclick() { if (v) document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme; remember("theme", v); settings(); } }, t))));
   const you = h("div.card", h("h2", S.user ? "Signed in as " + S.user : "You're at the computer EDX Drive runs on"), S.user ? h("button", { onclick: tried(async () => { await call("POST", "/api/logout", {}); location.reload(); }) }, "Sign out") : h("p.dim", "That makes you its owner: nothing to sign in to here."));
+  const where = h("ul.list"), device = a => (/iPhone|iPad|Android|Windows|Mac|FreeBSD|CrOS|Linux/.exec(a)?.[0] || "Something") + ", " + (/Edg|OPR|Firefox|Chrome|CriOS|Safari/.exec(a)?.[0] || "a browser").replace("Edg", "Edge").replace("OPR", "Opera").replace("CriOS", "Chrome");
+  const drawWhere = async () => { const l = await call("GET", "/api/me/sessions"); fill(where, l.map(s => h("li", icon(/iPhone|Android/.test(s.agent) ? "phone" : "computer"), h("div.grow", h("b", device(s.agent)), h("small", [s.this ? "This one" : "", s.from, s.made.startsWith("0001") ? "" : "signed in " + when(s.made)].filter(Boolean).join(" · "))), !s.this && h("button.plain", { onclick: tried(async () => { await call("POST", "/api/me/sessions", { id: s.id }); await drawWhere(); }) }, "Sign out")))); others.hidden = l.length < 2; };
+  const others = h("button", { hidden: true, onclick: tried(async () => { await call("POST", "/api/me/sessions", { others: true }); await drawWhere(); toast("Only this device is signed in now."); }) }, "Sign out everywhere else");
+  if (S.me) drawWhere().catch(() => {});
+  const signed = S.me && h("div.card", h("h2", "Where you're signed in"), where, others);
   const mine = S.me && h("div.card", h("h2", "Two-step sign-in"),
     S.me.totp ? [h("p.good", "On. Signing in needs a code from your phone too."), h("p.dim", things(S.me.spare, "spare code") + " left."), h("button", { onclick: tried(async () => { if (await ask("Turn off two-step sign-in", field("Your password", "password", { type: "password", required: true }), "Turn off", { danger: true, onsubmit: f => call("POST", "/api/me/totp", { do: "off", password: f.password }) })) { await refresh(); go(true); } }) }, "Turn off")]
       : [h("p", "With it on, a stolen password isn't enough to get in. You need an authenticator app on your phone, such as Aegis or Google Authenticator."), h("button.main", { onclick: tried(twoSteps) }, "Turn on")],
     h("h3", { style: "margin:18px 0 6px" }, "App passwords"), h("p.dim", "For programs that open this drive over WebDAV or FTP. Each can be taken away by itself."), S.me.apps.length > 0 && h("ul.list", S.me.apps.map(p => h("li", icon("lock"), h("div.grow", h("b", p.name), h("small", "Made " + when(p.made))), h("button.plain", { onclick: tried(async () => { await call("POST", "/api/me/apps", { remove: p.id }); await refresh(); go(true); }) }, "Remove")))),
     h("button", { onclick: tried(async () => { let pass; if (await ask("New app password", field("What it's for", "name", { required: true, maxlength: 60, placeholder: "Finder on my laptop" }), "Make", { onsubmit: async f => { pass = await call("POST", "/api/me/apps", f); return true; } })) { await refresh(); go(true); await ask("Your app password", [h("div.code", { style: "font-size:1.35rem" }, pass), h("p", "Use it with your name, ", h("b", S.user), ". It's shown only this once.")], null); } }) }, icon("plus"), "Make an app password"));
-  if (!S.admin) return fill(page, title("Settings"), you, mine, theme, about());
+  if (!S.admin) return fill(page, title("Settings"), you, mine, signed, theme, about());
   const save = (label, name, props, note) => h("form", { onsubmit(e) { e.preventDefault(); const i = e.target.elements[0]; tried(async () => { await set({ [name]: i.type === "number" ? +i.value : i.value }); i.blur(); await refresh(); go(true); toast("Saved."); })(); } }, h("label.field", h("span", label), h("div.row", h("input.grow", { name, ...props }), h("button", "Save")), note && h("small", note)));
   const way = r.busy ? h("p.dim", "Asking your router…") : r.url ? [h("p.good", r.via ? `Your router is letting people in (${r.via}).` : "Using the address below."), linkBox(r.url)] : r.shared ? h("p.warn", "Your router opened the port, but your internet provider shares one address between many homes, so nothing outside can reach it. Ask them for a public IP address, or use a VPN such as Tailscale or WireGuard.") : r.problem ? h("p.warn", `Your router didn't open the port: ${r.problem}. Turn on UPnP in the router's settings, or forward port ${st.port} to this computer by hand and give your address below.`) : "";
   fill(page, title("Settings"),
-    h("div.card", h("h2", "People"), S.users.length ? h("ul.list", S.users.map(u => h("li", h("div.grow", h("b", u.name), h("small", (u.admin ? "Admin" : things(Object.keys(u.access || {}).length, "location")) + (u.totp ? " · two-step sign-in" : ""))), h("button", { onclick: () => person(u) }, "Change"), h("button.plain.icon.danger", { "aria-label": "Remove " + u.name, onclick: tried(async () => { if (await ask("Remove " + u.name + "?", h("p", "They're signed out at once, and links they made stop working."), "Remove", { danger: true })) { await call("POST", "/api/users/remove", { name: u.name }); await refresh(); go(true); } }) }, icon("close"))))) : h("p", "Nobody can sign in from other devices yet."), h("button.main", { onclick: () => person() }, icon("plus"), S.ready ? "Add a person" : "Make a password")),
+    h("div.card", h("h2", "People"), S.users.length ? h("ul.list", S.users.map(u => h("li", h("div.grow", h("b", u.name), h("small", (u.admin ? "Admin" : things(Object.keys(u.access || {}).length, "location")) + (u.waits ? " · invited, hasn't joined yet" : u.totp ? " · two-step sign-in" : ""))), S.here && !S.user && !u.totp && !u.waits && h("button", { onclick: tried(() => twoSteps(u.name)) }, "Two-step"), h("button.plain.icon", { title: "Invite link", "aria-label": (u.waits ? "New invite for " : "Link for a new password for ") + u.name, onclick: tried(() => inviteLink(u.name, true)) }, icon("link")), h("button", { onclick: () => person(u) }, "Change"), h("button.plain.icon.danger", { "aria-label": "Remove " + u.name, onclick: tried(async () => { if (await ask("Remove " + u.name + "?", h("p", "They're signed out at once, and links they made stop working."), "Remove", { danger: true })) { await call("POST", "/api/users/remove", { name: u.name }); await refresh(); go(true); } }) }, icon("close"))))) : h("p", "Nobody can sign in from other devices yet."), S.ready ? h("div.row.wrap", h("button.main", { onclick: tried(invite) }, icon("plus"), "Invite someone"), h("button", { onclick: () => person() }, "Add with a password")) : h("button.main", { onclick: () => person() }, icon("plus"), "Make a password"),
+      S.ready && h("div", { style: "margin-top:16px" }, tick("Everyone needs two-step sign-in", "People without it are asked to set it up before they can see anything. Programs then need app passwords.", "needTOTP", st.needTOTP))),
     h("div.card", h("h2", "On your other devices"), S.ready ? [h("p", "On the same network, open this address and sign in:"), linkBox(r.local[0] || location.origin), h("p.dim", { style: "margin-top:12px" }, "The first time, the browser warns that it doesn't know this drive's certificate, because the drive made its own. It should have this fingerprint:"), h("p.mono", { style: "font-size:.85rem" }, S.fingerprint)] : h("p", "Make a password first."),
       h("p.dim", "As a drive in Finder, Explorer or a file manager: connect to ", h("code", (r.local[0] || location.origin) + "/dav/"), " (WebDAV).")),
     h("div.card", h("h2", "From anywhere"), tick("Reach it from anywhere", S.ready ? "Asks your router to open a port to this drive, for as long as EDX Drive is running. Anyone can then see the sign-in page, so use a long password." : "Make a password first.", "anywhere", st.anywhere), st.anywhere && way,
@@ -494,14 +535,15 @@ async function settings() {
     h("div.card", h("h2", "Locations"), h("ul.list", S.locations.map(l => h("li", icon(locIcon(l)), h("div.grow", h("b", l.name), h("small.cut", l.broken || l.path || clouds[l.kind])), h("button.plain.icon", { "aria-label": "More for " + l.name, onclick(e) { const b = e.currentTarget.getBoundingClientRect(); locMenu(l, b.right - 210, b.bottom); } }, icon("more"))))), h("button", { onclick: tried(addLocation) }, icon("plus"), "Add a location")),
     you, !S.mobile && h("div.card", h("h2", "Running"), h("label.tick", h("input", { type: "checkbox", checked: !!st.atLogin, async onchange(e) { const b = e.target; try { await call("POST", "/api/login-item", { on: b.checked }); refresh(); } catch (x) { b.checked = !b.checked; oops(x); } } }), h("span", "Start with this computer", h("small", "EDX Drive starts by itself, without opening a window, when you sign in to the computer."))),
       !S.user && h("button", { onclick: tried(async () => { if (await ask("Turn off EDX Drive?", h("p", "Your other devices can't reach your files until you open it again."), "Turn off")) { source.close(); await call("POST", "/api/quit", {}); fill(app, h("div.gate", h("div.box", h("img", { src: "/edx-logo.png", alt: "" }), h("h1", "EDX Drive is off"), h("p.empty", "You can close this page.")))); } }) }, "Turn off EDX Drive")),
-    mine, theme, h("div.card", h("h2", "Activity"), h("p", "Who signed in, what was shared and deleted, and who tried and couldn't."), h("a.btn", { href: to("activity") }, "Look")), h("div.card", h("h2", "Port"), save("Port for other devices", "port", { type: "number", min: 1, max: 65535, value: String(st.port) }, "Takes effect the next time EDX Drive starts.")), about());
+    mine, signed, theme, h("div.card", h("h2", "Activity"), h("p", "Who signed in, what was shared and deleted, and who tried and couldn't."), h("a.btn", { href: to("activity") }, "Look")), h("div.card", h("h2", "Port"), save("Port for other devices", "port", { type: "number", min: 1, max: 65535, value: String(st.port) }, "Takes effect the next time EDX Drive starts.")), about());
 }
-async function twoSteps() {
-  const k = await call("POST", "/api/me/totp", { do: "start" }); let spare;
-  const ok = await ask("Turn on two-step sign-in", [h("p", "Scan this with your authenticator app, or type the key into it."), h("div.qr", h("img", { src: "/api/qr" + q({ text: k.url }), alt: "QR code for your authenticator app" })), h("p.mono", { style: "text-align:center" }, k.secret.match(/.{1,4}/g).join(" ")), field("Then type the code it shows", "code", { required: true, inputmode: "numeric", autocomplete: "one-time-code" })], "Turn on", { onsubmit: async f => { spare = await call("POST", "/api/me/totp", { do: "on", secret: k.secret, code: f.code }); return true; } });
-  if (!ok) return;
-  await refresh(); go(true);
+async function twoSteps(who) { // who is somebody else, set up by the owner at the computer
+  const k = await call("POST", "/api/me/totp", { do: "start", for: who }); let spare;
+  const ok = await ask("Turn on two-step sign-in", [h("p", "Scan this with Google Authenticator or another authenticator app, or type the key into it."), h("div.qr", h("img", { src: "/api/qr" + q({ text: k.url }), alt: "QR code for your authenticator app" })), h("p.mono", { style: "text-align:center" }, k.secret.match(/.{1,4}/g).join(" ")), field("Then type the code it shows", "code", { required: true, inputmode: "numeric", autocomplete: "one-time-code" })], "Turn on", { onsubmit: async f => { spare = await call("POST", "/api/me/totp", { do: "on", for: who, secret: k.secret, code: f.code }); return true; } });
+  if (!ok) return false;
+  if (!S.held) { await refresh(); go(true); }
   await ask("Keep these spare codes", [h("p", "Each works once if you lose your phone. Print them, or keep them somewhere safe. They're shown only this once."), h("div.mono", { style: "columns:2;font-size:1.15rem;line-height:1.9" }, spare.map(s => h("div", s))), h("p", { style: "margin-top:12px" }, h("button", { type: "button", onclick: () => copyText(spare.join("\n")) }, icon("copy"), "Copy"))], null);
+  return true;
 }
 
 async function activity(_, current) {

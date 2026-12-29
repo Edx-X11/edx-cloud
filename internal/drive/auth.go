@@ -29,6 +29,10 @@ type session struct {
 	User  string    `json:"user"` // "" for the person at this computer
 	Local bool      `json:"local,omitempty"`
 	Until time.Time `json:"until"`
+	ID    string    `json:"id,omitempty"`
+	Made  time.Time `json:"made,omitzero"`
+	From  string    `json:"from,omitempty"`
+	Agent string    `json:"agent,omitempty"`
 	Proof string    `json:"proof,omitempty"` // of the password it was made with, so changing that signs everyone out
 }
 
@@ -69,6 +73,10 @@ func (a *App) sweepSessions() {
 func (a *App) signIn(w http.ResponseWriter, r *http.Request, s session) {
 	t := token(32)
 	s.Until = time.Now().Add(sessionLife)
+	s.ID, s.Made, s.From, s.Agent = token(8), time.Now().UTC(), from(r), r.UserAgent()
+	if len(s.Agent) > 300 {
+		s.Agent = s.Agent[:300]
+	}
 	a.mu.Lock()
 	a.sessions[hashed(t)] = s
 	if !s.Local {

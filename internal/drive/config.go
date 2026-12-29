@@ -38,6 +38,8 @@ type User struct {
 	Access   map[string]string `json:"access,omitempty"` // location id to "read" or "write"
 	TOTP     string            `json:"totp,omitempty"`   // the secret their authenticator app shares
 	Spare    []string          `json:"spare,omitempty"`  // hashes of codes for when the phone is lost
+	Invite   string            `json:"invite,omitempty"` // hash of the link that lets them choose a password
+	Until    time.Time         `json:"until,omitzero"`   // when that link ends
 	Apps     []AppPassword     `json:"apps,omitempty"`
 }
 
@@ -73,6 +75,7 @@ type Config struct {
 	Nearby    bool                       `json:"nearby"`
 	PIN       string                     `json:"pin,omitempty"`
 	AutoTake  bool                       `json:"autoTake"`
+	NeedTOTP  bool                       `json:"needTOTP"`  // nobody gets further than setting up two-step sign-in without it
 	LocalSend bool                       `json:"localSend"` // also swap files with the LocalSend app
 	FTP       bool                       `json:"ftp"`
 	FTPPort   int                        `json:"ftpPort"`

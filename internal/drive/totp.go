@@ -89,7 +89,10 @@ func (a *App) appSignIn(ctx context.Context, who, name, password string) (*User,
 				return v, nil
 			}
 		}
-		if v.TOTP != "" {
+		a.mu.RLock()
+		need := a.cfg.NeedTOTP
+		a.mu.RUnlock()
+		if v.TOTP != "" || need {
 			a.guard.note(who, false)
 			return nil, errors.New("you have two-step sign-in, so this needs an app password: make one in Settings")
 		}
@@ -105,11 +108,20 @@ func (a *App) accountRoutes(in func(string, bool, handler)) {
 		}
 		return nil, errors.New("sign in with your name and password to change this: here you're the computer's owner")
 	}
+	// whose account a request is about: your own, or for the owner at this computer, the person they name
+	whose := func(u *User, name string) *User {
+		if u.Name == "" && name != "" {
+			return &User{Name: name, Admin: true}
+		}
+		return u
+	}
 	in("POST /api/me/totp", false, func(w http.ResponseWriter, r *http.Request, u *User) error {
-		var q struct{ Do, Code, Secret, Password string }
+		var q struct{ Do, Code, Secret, Password, For string }
 		if !read(w, r, &q) {
 			return nil
 		}
+		asked := u
+		u = whose(u, q.For)
 		switch q.Do {
 		case "start":
 			b := make([]byte, 20)
@@ -146,7 +158,7 @@ func (a *App) accountRoutes(in func(string, bool, handler)) {
 			if err != nil {
 				return err
 			}
-			a.note(r, u, "turned on two-step sign-in")
+			a.note(r, asked, "turned on two-step sign-in for "+u.Name)
 			answer(w, spare)
 			return nil
 		case "off":
@@ -161,6 +173,9 @@ func (a *App) accountRoutes(in func(string, bool, handler)) {
 			}
 			err := a.edit(func(c *Config) error {
 				x, err := me(c, u)
+				if err == nil && c.NeedTOTP {
+					err = errors.New("everyone here has to have it")
+				}
 				if err == nil {
 					x.TOTP, x.Spare = "", nil
 				}
@@ -213,4 +228,157 @@ func (a *App) accountRoutes(in func(string, bool, handler)) {
 		answer(w, pass[:6]+" "+pass[6:12]+" "+pass[12:18]+" "+pass[18:])
 		return nil
 	})
+
+	in("GET /api/me/sessions", false, func(w http.ResponseWriter, r *http.Request, u *User) error {
+		type place struct {
+			ID    string    `json:"id"`
+			Made  time.Time `json:"made"`
+			From  string    `json:"from"`
+			Agent string    `json:"agent"`
+			This  bool      `json:"this"`
+		}
+		c, _ := r.Cookie(cookieName)
+		out := []place{}
+		a.mu.RLock()
+		x := a.cfg.user(u.Name)
+		for k, s := range a.sessions {
+			if x != nil && !s.Local && strings.EqualFold(s.User, u.Name) && s.Proof == hashed(x.Password) && time.Now().Before(s.Until) {
+				out = append(out, place{s.ID, s.Made, s.From, s.Agent, c != nil && k == hashed(c.Value)})
+			}
+		}
+		a.mu.RUnlock()
+		slices.SortFunc(out, func(a, b place) int { return b.Made.Compare(a.Made) })
+		answer(w, out)
+		return nil
+	})
+	in("POST /api/me/sessions", false, func(w http.ResponseWriter, r *http.Request, u *User) error {
+		var q struct {
+			ID     string // one to sign out
+			Others bool   // or every one but this
+		}
+		if !read(w, r, &q) {
+			return nil
+		}
+		c, _ := r.Cookie(cookieName)
+		a.mu.Lock()
+		for k, s := range a.sessions {
+			this := c != nil && k == hashed(c.Value)
+			if u.Name != "" && !s.Local && strings.EqualFold(s.User, u.Name) && (q.ID != "" && s.ID == q.ID || q.Others && !this) {
+				delete(a.sessions, k)
+			}
+		}
+		a.saveSessions()
+		a.mu.Unlock()
+		a.note(r, u, "signed out other devices")
+		answer(w, true)
+		return nil
+	})
+
+	const inviteLife = 48 * time.Hour
+	in("POST /api/users/invite", true, func(w http.ResponseWriter, r *http.Request, u *User) error {
+		var q struct {
+			Name   string
+			Again  bool // they're here already, and need a new password
+			Access map[string]string
+		}
+		if !read(w, r, &q) {
+			return nil
+		}
+		q.Name = strings.TrimSpace(q.Name)
+		if q.Name == "" || len(q.Name) > 60 || strings.ContainsAny(q.Name, ":\x00\r\n") {
+			return errors.New("that name can't be used")
+		}
+		t := token(16)
+		err := a.edit(func(c *Config) error {
+			if !a.hasAdmin() {
+				return errors.New("make your own password first")
+			}
+			x := c.user(q.Name)
+			if q.Again != (x != nil) {
+				return errors.New(map[bool]string{true: "there's nobody called that", false: "there's somebody with that name already"}[q.Again])
+			}
+			if x == nil {
+				c.Users = append(c.Users, User{Name: q.Name, Access: map[string]string{}})
+				x = &c.Users[len(c.Users)-1]
+				for k, v := range q.Access {
+					if c.location(k) != nil && (v == "read" || v == "write") {
+						x.Access[k] = v
+					}
+				}
+			}
+			x.Invite, x.Until = hashed(t), time.Now().Add(inviteLife)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		a.note(r, u, "made an invite for "+q.Name)
+		answer(w, t)
+		return nil
+	})
+}
+
+// join lets somebody with an invite choose their password. It works once.
+func (a *App) join(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-EDX") == "" {
+		fail(w, 403, "that didn't come from EDX Drive's page")
+		return
+	}
+	var q struct{ Token, Password string }
+	if !read(w, r, &q) {
+		return
+	}
+	who := from(r)
+	if a.guard.wait(who) > 0 {
+		fail(w, 429, errWait.Error())
+		return
+	}
+	find := func(c *Config) *User {
+		h := hashed(q.Token)
+		for i := range c.Users {
+			if x := &c.Users[i]; x.Invite != "" && same(x.Invite, h) && time.Now().Before(x.Until) {
+				return x
+			}
+		}
+		return nil
+	}
+	a.mu.RLock()
+	name := ""
+	if x := find(a.cfg); x != nil {
+		name = x.Name
+	}
+	drive := a.cfg.Name
+	a.mu.RUnlock()
+	if name == "" {
+		a.guard.note(who, false)
+		fail(w, 404, "this invite has been used, or has ended: ask for a new one")
+		return
+	}
+	if q.Password == "" { // just looking who it's for
+		answer(w, map[string]string{"name": name, "drive": drive})
+		return
+	}
+	if err := goodPassword(q.Password); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	hash, second := hashPassword(q.Password), false
+	err := a.edit(func(c *Config) error {
+		x := find(c)
+		if x == nil {
+			return errors.New("this invite has just been used")
+		}
+		x.Password, x.Invite, x.Until = hash, "", time.Time{}
+		second = x.TOTP != ""
+		return nil
+	})
+	if err != nil {
+		refuse(w, err)
+		return
+	}
+	a.note(r, &User{Name: name}, "chose a password from an invite")
+	if !second { // with two-step sign-in, the link alone isn't enough to get in
+		a.signIn(w, r, session{User: name, Proof: hashed(hash)})
+	}
+	answer(w, map[string]bool{"in": !second})
 }
