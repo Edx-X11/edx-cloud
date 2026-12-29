@@ -11,6 +11,15 @@ It starts with one location, a folder called **EDX Drive** in your home folder. 
 3. The browser warns that it doesn't know the certificate. The drive makes its own, so that's expected. Compare the fingerprint with the one in Settings if you want to be sure, then go on.
 4. Sign in.
 
+## Letting somebody else in
+
+1. **Settings → People → Invite someone.** Type their name and choose what they can see or change.
+2. They scan the QR code with their phone, or open the link, and choose their own password. You never see it.
+
+An invite works once, for 48 hours. On an iPhone, Safari warns about the certificate first: **Show Details → visit this website**. Then **Share → Add to Home Screen** makes it open like an app.
+
+The link button beside someone's name makes a new link, for when they've forgotten their password.
+
 To reach it when you're out, see [From anywhere](From-Anywhere).
 
 ## Working with files

@@ -30,11 +30,15 @@ Every push to `main` that changes the program is tested on Windows, macOS, Linux
 
 ## Signing the Android app
 
-Without a key of your own, each release is signed with a new throwaway one, and phones ask for the old app to be removed first. To fix that once, make a key and keep a copy safe:
+Android only updates an app from one signed with the same key. That takes one secret, once:
 
-```
-keytool -genkeypair -keystore edx.jks -alias edx -keyalg RSA -keysize 3072 -validity 10000
-base64 -w0 edx.jks
-```
+1. Make up a long password, at least 20 characters, and keep a copy somewhere safe. A password manager's is best.
+2. In the repository, go to **Settings → Secrets and variables → Actions → New repository secret**. The name is `ANDROID_KEY_PASSWORD`, and the secret is that password.
 
-In the repository's **Settings → Secrets and variables → Actions**, add `ANDROID_KEYSTORE_BASE64` with that text and `ANDROID_KEY_PASSWORD` with the password.
+The next release makes a key and keeps it in the repository as `packaging/android-key.enc`, encrypted with the password. **Lose the password, or change it, and phones have to remove the app before the next update.**
+
+Without the secret, each release is signed with a throwaway key.
+
+## Version numbers
+
+`VERSION` holds the first two numbers, such as `2.0`. The first release in it is `2.0.0` and each one after adds one.

@@ -3,11 +3,20 @@
 package drive
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
 
 func noWindow(*exec.Cmd) {}
+
+// StartAgain becomes the new version, in the same place: whatever started this one never notices.
+func StartAgain() error {
+	if programErr != nil {
+		return programErr
+	}
+	return syscall.Exec(program, again(os.Args), os.Environ())
+}
 
 // space is the room left on a disk, and its size.
 func space(p string) (free, all uint64) {

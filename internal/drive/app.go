@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Edx-X11/edx-cloud/internal/cloud"
@@ -78,6 +79,11 @@ type App struct {
 	thumbs       chan struct{}
 	background   context.Context
 	quit         chan struct{}
+	restart      atomic.Bool
+	moving       atomic.Int64 // requests that carry files
+	update       Update
+	mounted      string // where it shows as a drive
+	mountErr     string
 	login        bool // starts when the person signs in to the computer
 }
 
@@ -104,6 +110,9 @@ func New(o Options) (*App, error) {
 	}
 	if a.cfg.Accounts == nil {
 		a.cfg.Accounts = map[string]*cloud.Account{}
+	}
+	if a.cfg.SMB == nil {
+		a.cfg.SMB = map[string]SMB{}
 	}
 	if a.cfg.Net == nil {
 		a.cfg.Net = map[string]netdrive.Config{}
@@ -145,6 +154,8 @@ func New(o Options) (*App, error) {
 	a.loadSessions()
 	a.loadActivity()
 	a.login = a.atLogin()
+	a.sweepUpdate()
+	a.update.How = a.how()
 	return a, a.cfg.save(a.dir)
 }
 
@@ -204,6 +215,7 @@ func (a *App) store(u *User, loc string, write bool) (Store, error) {
 		return nil, errNotYours
 	}
 	if l.Kind == "folder" { // a disk that has been plugged in since
+		a.reconnect(l)
 		a.mu.Lock()
 		a.open(*l)
 		s, why = a.stores[loc], a.broken[loc]
@@ -242,6 +254,9 @@ func (a *App) edit(f func(c *Config) error) error {
 		}
 		if old.Accounts == nil {
 			old.Accounts = map[string]*cloud.Account{}
+		}
+		if old.SMB == nil {
+			old.SMB = map[string]SMB{}
 		}
 		if old.Net == nil {
 			old.Net = map[string]netdrive.Config{}
@@ -333,6 +348,26 @@ func (a *App) Run(ctx context.Context, ready func(open string)) error {
 	}
 	go a.housework(inner)
 	go a.keepSyncing(inner)
+	go a.keepUpdated(inner)
+	go func() { // shares that need signing in to again since the computer started
+		a.mu.RLock()
+		l := append([]Location{}, a.cfg.Locations...)
+		a.mu.RUnlock()
+		for i := range l {
+			a.mu.RLock()
+			_, smb := a.cfg.SMB[l[i].ID]
+			a.mu.RUnlock()
+			if smb {
+				a.store(&owner, l[i].ID, false)
+				a.tell("state")
+			}
+		}
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		a.whileOn(inner, func(c *Config) string { return onIf(c.Mount && !a.opt.Mobile) + c.MountLetter }, &a.mountErr, a.mount)
+	}()
 	if !a.opt.NoLAN {
 		go a.whileOn(inner, func(c *Config) string { return onIf(c.LocalSend && c.Nearby) }, &a.sendErr, a.localsend.Run)
 		go a.whileOn(inner, func(c *Config) string { return onIf(c.FTP) + strconv.Itoa(c.FTPPort) + strconv.FormatBool(c.FTPPlain) }, &a.ftpErr, func(ctx context.Context) error {
@@ -355,11 +390,16 @@ func (a *App) Run(ctx context.Context, ready func(open string)) error {
 	}
 	stop()
 	a.events.close()
+	gone := make(chan struct{})
+	go func() { wg.Wait(); close(gone) }() // the drive is taken away and the router's port closed while we still answer
+	select {
+	case <-gone:
+	case <-time.After(8 * time.Second):
+	}
 	end, done := context.WithTimeout(context.Background(), 5*time.Second)
 	defer done()
 	outside.Shutdown(end)
 	here.Shutdown(end)
-	wg.Wait() // so the router's port is closed behind us
 	return err
 }
 

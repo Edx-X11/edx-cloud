@@ -119,9 +119,10 @@ func (a *App) handler(here bool) http.Handler {
 	m.HandleFunc("GET /api/hello", func(w http.ResponseWriter, r *http.Request) {
 		a.mu.RLock()
 		defer a.mu.RUnlock()
-		answer(w, map[string]any{"app": "EDX Drive", "name": a.cfg.Name, "ready": a.hasAdmin(), "here": here})
+		answer(w, map[string]any{"app": "EDX Drive", "name": a.cfg.Name, "ready": a.hasAdmin(), "here": here, "version": Version})
 	})
 	if here {
+		m.HandleFunc("/mnt/", a.mountHandler)
 		m.HandleFunc("GET /open", func(w http.ResponseWriter, r *http.Request) {
 			if !same(r.FormValue("token"), a.openToken) {
 				http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -186,6 +187,8 @@ func (a *App) handler(here bool) http.Handler {
 	a.accountRoutes(in)
 	a.syncRoutes(in)
 	a.netRoutes(in)
+	a.updateRoutes(in)
+	a.shareRoutesSMB(in)
 	m.Handle("/x/", a.codes.Handler())
 	if !here {
 		m.Handle("/n/", a.nearby.Handler())
@@ -196,6 +199,12 @@ func (a *App) handler(here bool) http.Handler {
 	static, _ := fs.Sub(webFiles, "web")
 	files := http.FileServerFS(static)
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if here && r.Method == "OPTIONS" { // Windows asks at the top before it looks where it was told
+			w.Header().Set("DAV", "1, 2")
+			w.Header().Set("MS-Author-Via", "DAV")
+			w.Header().Set("Allow", "OPTIONS, GET, HEAD, PROPFIND")
+			return
+		}
 		if r.Method != "GET" && r.Method != "HEAD" {
 			http.Error(w, "not that", http.StatusMethodNotAllowed)
 			return
@@ -218,6 +227,13 @@ func (a *App) handler(here bool) http.Handler {
 			if err != nil || h != "127.0.0.1" && h != "localhost" {
 				http.Error(w, "not here", http.StatusMisdirectedRequest)
 				return
+			}
+		}
+		for _, p := range []string{"/api/upload", "/api/file", "/api/zip", "/s/", "/dav/", "/mnt/", "/n/file/", "/x/file"} {
+			if strings.HasPrefix(r.URL.Path, p) {
+				a.moving.Add(1)
+				defer a.moving.Add(-1)
+				break
 			}
 		}
 		h := w.Header()
@@ -299,6 +315,7 @@ func (a *App) state(u *User, here bool) map[string]any {
 		out["me"] = map[string]any{"totp": x.TOTP != "", "spare": len(x.Spare), "apps": apps}
 	}
 	if u.Admin {
+		out["update"], out["updates"] = a.update, a.cfg.Updates
 		out["jobs"] = append([]Job{}, a.cfg.Jobs...)
 		type person struct {
 			Name   string            `json:"name"`
@@ -325,7 +342,7 @@ func (a *App) state(u *User, here bool) map[string]any {
 		a.certs.mu.Unlock()
 		out["settings"] = map[string]any{"name": a.cfg.Name, "port": a.cfg.Port, "anywhere": a.cfg.Anywhere, "address": a.cfg.Address, "cert": a.cfg.Cert, "key": a.cfg.Key,
 			"certProblem": certErr, "atLogin": a.login, "nearby": a.cfg.Nearby, "nearbyProblem": a.nearbyErr, "pin": a.cfg.PIN, "autoTake": a.cfg.AutoTake, "inbox": a.cfg.Inbox, "trusted": a.cfg.Trusted,
-			"needTOTP": a.cfg.NeedTOTP, "localSend": a.cfg.LocalSend, "localSendProblem": a.sendErr, "ftp": a.cfg.FTP, "ftpPort": a.cfg.FTPPort, "ftpPlain": a.cfg.FTPPlain, "ftpProblem": a.ftpErr}
+			"needTOTP": a.cfg.NeedTOTP, "mount": a.cfg.Mount, "mountLetter": a.cfg.MountLetter, "mounted": a.mounted, "mountProblem": a.mountErr, "localSend": a.cfg.LocalSend, "localSendProblem": a.sendErr, "ftp": a.cfg.FTP, "ftpPort": a.cfg.FTPPort, "ftpPlain": a.cfg.FTPPlain, "ftpProblem": a.ftpErr}
 	}
 	return out
 }
@@ -1168,6 +1185,8 @@ func (a *App) adminRoutes(in func(string, bool, handler), here bool) {
 			Port, FTPPort                        *int
 			Anywhere, Nearby, AutoTake           *bool
 			LocalSend, FTP, FTPPlain, NeedTOTP   *bool
+			Mount                                *bool
+			MountLetter, Updates                 *string
 			Forget                               *string
 		}
 		if !read(w, r, &q) {
@@ -1223,12 +1242,25 @@ func (a *App) adminRoutes(in func(string, bool, handler), here bool) {
 			if q.Forget != nil {
 				c.Trusted = slices.DeleteFunc(c.Trusted, func(t Trusted) bool { return t.ID == *q.Forget })
 			}
+			if q.MountLetter != nil {
+				l := strings.ToUpper(strings.TrimSpace(*q.MountLetter))
+				if l != "" && (len(l) != 2 || l[0] < 'D' || l[0] > 'Z' || l[1] != ':') {
+					return errors.New("choose a letter from D: to Z:")
+				}
+				c.MountLetter = l
+			}
+			if q.Updates != nil {
+				if !slices.Contains([]string{"", "auto", "off"}, *q.Updates) {
+					return errors.New("that isn't a choice")
+				}
+				c.Updates = *q.Updates
+			}
 			set(&c.Name, q.Name, 60)
 			set(&c.Cert, q.Cert, 1000)
 			set(&c.Key, q.Key, 1000)
 			set(&c.PIN, q.PIN, 32)
 			set(&c.Inbox, q.Inbox, 64)
-			for to, v := range map[*bool]*bool{&c.Anywhere: q.Anywhere, &c.Nearby: q.Nearby, &c.AutoTake: q.AutoTake, &c.LocalSend: q.LocalSend, &c.FTP: q.FTP, &c.FTPPlain: q.FTPPlain, &c.NeedTOTP: q.NeedTOTP} {
+			for to, v := range map[*bool]*bool{&c.Anywhere: q.Anywhere, &c.Nearby: q.Nearby, &c.AutoTake: q.AutoTake, &c.LocalSend: q.LocalSend, &c.FTP: q.FTP, &c.FTPPlain: q.FTPPlain, &c.NeedTOTP: q.NeedTOTP, &c.Mount: q.Mount} {
 				if v != nil {
 					*to = *v
 				}

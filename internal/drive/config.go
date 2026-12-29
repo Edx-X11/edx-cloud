@@ -66,29 +66,34 @@ type Trusted struct {
 
 // Config is everything that's remembered between runs.
 type Config struct {
-	Name      string                     `json:"name"`
-	Port      int                        `json:"port"`
-	Anywhere  bool                       `json:"anywhere"`
-	Address   string                     `json:"address,omitempty"` // a name people reach this by, such as drive.example.com
-	Cert      string                     `json:"cert,omitempty"`
-	Key       string                     `json:"key,omitempty"`
-	Nearby    bool                       `json:"nearby"`
-	PIN       string                     `json:"pin,omitempty"`
-	AutoTake  bool                       `json:"autoTake"`
-	NeedTOTP  bool                       `json:"needTOTP"`  // nobody gets further than setting up two-step sign-in without it
-	LocalSend bool                       `json:"localSend"` // also swap files with the LocalSend app
-	FTP       bool                       `json:"ftp"`
-	FTPPort   int                        `json:"ftpPort"`
-	FTPPlain  bool                       `json:"ftpPlain"`
-	Jobs      []Job                      `json:"jobs,omitempty"`
-	Net       map[string]netdrive.Config `json:"net,omitempty"`
-	Trusted   []Trusted                  `json:"trusted,omitempty"`
-	Inbox     string                     `json:"inbox"` // location id that received files go to
-	Locations []Location                 `json:"locations"`
-	Users     []User                     `json:"users"`
-	Shares    []Share                    `json:"shares"`
-	Keys      map[string]cloud.Key       `json:"keys,omitempty"`
-	Accounts  map[string]*cloud.Account  `json:"accounts,omitempty"`
+	Name        string                     `json:"name"`
+	Port        int                        `json:"port"`
+	Anywhere    bool                       `json:"anywhere"`
+	Address     string                     `json:"address,omitempty"` // a name people reach this by, such as drive.example.com
+	Cert        string                     `json:"cert,omitempty"`
+	Key         string                     `json:"key,omitempty"`
+	Nearby      bool                       `json:"nearby"`
+	PIN         string                     `json:"pin,omitempty"`
+	AutoTake    bool                       `json:"autoTake"`
+	NeedTOTP    bool                       `json:"needTOTP"`  // nobody gets further than setting up two-step sign-in without it
+	LocalSend   bool                       `json:"localSend"` // also swap files with the LocalSend app
+	FTP         bool                       `json:"ftp"`
+	FTPPort     int                        `json:"ftpPort"`
+	FTPPlain    bool                       `json:"ftpPlain"`
+	Updates     string                     `json:"updates,omitempty"` // "auto", "off", or "" to ask
+	Mount       bool                       `json:"mount"`             // show it all as a drive on this computer
+	MountLetter string                     `json:"mountLetter,omitempty"`
+	MountKey    string                     `json:"mountKey,omitempty"`
+	SMB         map[string]SMB             `json:"smb,omitempty"`
+	Jobs        []Job                      `json:"jobs,omitempty"`
+	Net         map[string]netdrive.Config `json:"net,omitempty"`
+	Trusted     []Trusted                  `json:"trusted,omitempty"`
+	Inbox       string                     `json:"inbox"` // location id that received files go to
+	Locations   []Location                 `json:"locations"`
+	Users       []User                     `json:"users"`
+	Shares      []Share                    `json:"shares"`
+	Keys        map[string]cloud.Key       `json:"keys,omitempty"`
+	Accounts    map[string]*cloud.Account  `json:"accounts,omitempty"`
 }
 
 func loadConfig(dir string) (*Config, error) {
@@ -188,6 +193,7 @@ func (c *Config) removeLocation(id string) {
 	c.Shares = slices.DeleteFunc(c.Shares, func(s Share) bool { return s.Location == id })
 	delete(c.Accounts, id)
 	delete(c.Net, id)
+	delete(c.SMB, id)
 	c.Jobs = slices.DeleteFunc(c.Jobs, func(j Job) bool { return j.A.Loc == id || j.B.Loc == id })
 	for i := range c.Users {
 		delete(c.Users[i].Access, id)

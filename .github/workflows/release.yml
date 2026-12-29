@@ -1,7 +1,7 @@
 name: Release
 
 # Every change to EDX Drive on main that passes its tests becomes a release for every system.
-# Versions are <series>.<build>: the series is in the VERSION file.
+# The VERSION file has the series, such as 2.0. The first release in it is 2.0.0, and each after that adds one.
 on:
   push:
     branches: [main]
@@ -26,7 +26,23 @@ jobs:
         with: { go-version-file: go.mod, cache: false }
       - run: go vet ./... && go test ./...
       - id: v
-        run: echo "version=$(tr -d '[:space:]' < VERSION).${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          s=$(tr -d '[:space:]' < VERSION)
+          last=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' | sed -n "s/^v${s//./\\.}\\.\\([0-9]*\\)$/\\1/p" | sort -n | tail -1)
+          echo "version=$s.$(( ${last:--1} + 1 ))" | tee -a "$GITHUB_OUTPUT"
+      - name: The key Android apps are signed with, made the first time
+        env:
+          PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          [ -n "$PASS" ] || { echo "::notice::No ANDROID_KEY_PASSWORD secret, so the Android app can't update itself. The wiki's Building page shows how to add one."; exit 0; }
+          [ -f packaging/android-key.enc ] && exit 0
+          [ ${#PASS} -ge 20 ] || { echo "::error::ANDROID_KEY_PASSWORD needs at least 20 characters: the key it protects is kept in public"; exit 1; }
+          keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/key.p12" -alias edx -storepass:env PASS -keyalg RSA -keysize 4096 -validity 14600 -dname "CN=EDX Drive, O=E_DX"
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:PASS -in "$RUNNER_TEMP/key.p12" -out packaging/android-key.enc
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packaging/android-key.enc; git commit -qm "The Android signing key, encrypted"; git push origin HEAD:main
 
   package:
     needs: version

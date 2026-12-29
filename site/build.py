@@ -64,6 +64,21 @@ def build(out, release, repo, address):
             s = s.replace("{{" + k + "}}", v)
         assert "{{" not in s, "a placeholder was left in the page"
         (out / f"{name}.html").write_text(s, encoding="utf-8")
+    ipa = next((f for f in files if f[0] == "ios"), None)
+    if ipa:  # AltStore and SideStore read this, and bring new versions to iPhones by themselves
+        a = next(x for x in release["assets"] if x["name"] == ipa[3])
+        about = "Your files, on all your devices, from your own computer: files, sync, sharing and network drives."
+        source = {"name": "EDX Drive", "identifier": "xyz.etworks.edxdrive.source", "subtitle": "By E_DX", "website": address, "iconURL": address + "static/icon-192.png", "tintColor": "#C46B78",
+                  "apps": [{"name": "EDX Drive", "bundleIdentifier": "xyz.etworks.edxdrive", "developerName": "Maddie/Matta (E_DX)", "subtitle": "Your files, on all your devices", "localizedDescription": about,
+                            "iconURL": address + "static/icon-192.png", "tintColor": "#C46B78", "category": "utilities", "screenshots": [address + "static/img/phone.jpg"],
+                            "versions": [{"version": version, "buildVersion": version, "date": release.get("published_at", ""), "localizedDescription": f"EDX Drive {version}", "downloadURL": a["browser_download_url"], "size": a["size"], "minOSVersion": "15.0"}],
+                            "appPermissions": {"entitlements": [], "privacy": {
+                                "NSLocalNetworkUsageDescription": "EDX Drive finds your other devices on this network, and lets them reach this one.",
+                                "NSPhotoLibraryAddUsageDescription": "To save pictures you choose to your photos.",
+                                "NSCameraUsageDescription": "To take a photo or video when you add one to the drive.",
+                                "NSMicrophoneUsageDescription": "For the sound in a video you take."}}}],
+                  "news": []}
+        (out / "altstore.json").write_text(json.dumps(source, indent=1), encoding="utf-8")
     (out / ".nojekyll").write_text("")
     (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {address}sitemap.xml\n")
     (out / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{address}</loc></url></urlset>\n')

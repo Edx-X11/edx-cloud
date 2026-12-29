@@ -8,8 +8,6 @@ on:
         required: true
         type: string
     secrets:
-      ANDROID_KEYSTORE_BASE64:
-        required: false
       ANDROID_KEY_PASSWORD:
         required: false
 
@@ -63,6 +61,8 @@ jobs:
             printf 'Package: edx-drive\nVersion: %s\nArchitecture: %s\nMaintainer: Maddie/Matta <142403504+Edx-X11@users.noreply.github.com>\nSection: net\nPriority: optional\nRecommends: xdg-utils\nHomepage: https://github.com/Edx-X11/edx-cloud\nDescription: Your files, on all your devices\n A file manager and storage manager in the browser, with sharing across devices.\n' "$V" $deb > $r/DEBIAN/control
             dpkg-deb --root-owner-group --build $r "dist/edx-drive_${V}_$deb.deb"
           done
+      - name: Update from one version to the next
+        run: bash packaging/try-update.sh
       - name: Try the .deb
         run: |
           sudo apt-get install -y "./dist/edx-drive_${V}_amd64.deb"
@@ -92,6 +92,8 @@ jobs:
           codesign --force --deep -s - "stage/EDX Drive.app"
           ln -s /Applications stage/Applications
           hdiutil create -volname "EDX Drive" -srcfolder stage -ov -format UDZO "dist/EDX-Drive-$V-mac.dmg"
+      - name: Show it as a disk, and update from one version to the next
+        run: bash packaging/try-update.sh
       - name: Try it
         run: |
           D="stage/EDX Drive.app/Contents/MacOS/edx-drive"; "$D" version | grep -F "$V"
@@ -110,10 +112,14 @@ jobs:
         with: { go-version-file: go.mod, cache: false }
       - name: Build the APK
         env:
-          KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > "$RUNNER_TEMP/key.jks"; export ANDROID_KEYSTORE="$RUNNER_TEMP/key.jks" ANDROID_KEY_ALIAS=edx; fi
+          # the release may have made the key a moment ago, after this commit
+          git fetch -q --depth 1 origin main && git checkout -q FETCH_HEAD -- packaging/android-key.enc 2>/dev/null || true
+          if [ -n "$ANDROID_KEY_PASSWORD" ] && [ -f packaging/android-key.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:ANDROID_KEY_PASSWORD -in packaging/android-key.enc -out "$RUNNER_TEMP/key.p12"
+            export ANDROID_KEYSTORE="$RUNNER_TEMP/key.p12" ANDROID_KEY_ALIAS=edx
+          fi
           mobile/android/build.sh "$V" "dist/EDX-Drive-$V-android.apk"
       - uses: actions/upload-artifact@v4
         with: { name: android, path: dist/*.apk }

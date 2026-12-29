@@ -160,7 +160,7 @@ func serve(ctx context.Context, args []string, browser bool) error {
 	if err != nil {
 		return err
 	}
-	return a.Run(ctx, func(u string) {
+	err = a.Run(ctx, func(u string) {
 		if p := os.Getenv("EDX_DRIVE_READY"); p != "" { // how the phone app learns where to look
 			os.WriteFile(p+".new", []byte(u), 0o600)
 			os.Rename(p+".new", p)
@@ -180,6 +180,10 @@ func serve(ctx context.Context, args []string, browser bool) error {
 			open(u)
 		}
 	})
+	if err == nil && a.Restart() {
+		return drive.StartAgain()
+	}
+	return err
 }
 
 func open(u string) error {

@@ -1,6 +1,6 @@
 name: CI
 
-# Every push and pull request: the tests on each system, the website, then every download.
+# Every push and pull request: the tests on each system and the website. Pull requests build every download too.
 on:
   push:
     branches: [main]
@@ -61,7 +61,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 site/build.py --out _site --repo "${GITHUB_REPOSITORY}"
 
-  package:
+  package: # on main, the release builds and tries every download itself
+    if: github.event_name != 'push'
     uses: ./.github/workflows/package.yml
     with:
       version: 0.0.${{ github.run_number }}

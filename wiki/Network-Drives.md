@@ -1,6 +1,29 @@
-## Opening a drive on another computer
+## Seeing it all in Explorer or Finder
 
-Choose **+** beside Locations, then **Network drive**.
+**Settings → In File Explorer** (or **In Finder**) shows everything in EDX Drive as an ordinary drive on that computer: your folders, clouds, NAS and other EDX Drives, in any program. It comes back each time EDX Drive starts, so turn on **Start with this computer** too.
+
+- **Windows:** it gets a drive letter. Windows' own WebDAV stops at files over about 50 MB. To raise that to 4 GB, open Terminal **as administrator** and run:
+
+  ```
+  reg add HKLM\SYSTEM\CurrentControlSet\Services\WebClient\Parameters /v FileSizeLimitInBytes /t REG_DWORD /d 4294967295 /f
+  net stop webclient & net start webclient
+  ```
+
+  EDX Drive's own page has no such limit.
+- **Mac:** it's a disk in Finder.
+- **Linux:** it needs a desktop with GVfs, such as GNOME, Cinnamon or Xfce.
+
+Only programs on that computer, running as you, can reach it.
+
+## A NAS or another Windows computer
+
+Choose **+** beside Locations, then **Network drive**. EDX Drive looks for drives that announce themselves, which most NAS boxes, Macs and Linux computers do. Choose **Connect**, or type the address yourself.
+
+For **shared folders** (SMB), type `\\nas\photos` with your name on the NAS. Windows is given the password and signed in again whenever it needs to be. On a Mac, Finder asks for it and can keep it in the keychain. On Linux, connect it in your file manager first, and it's then listed when you add a location.
+
+## Opening a drive over the web (WebDAV) or FTP
+
+In the same place, choose **WebDAV or FTP**.
 
 | What | Address |
 |---|---|
@@ -10,8 +33,6 @@ Choose **+** beside Locations, then **Network drive**.
 | FTP with encryption | `ftp://nas.local/` (it asks for encryption) or `ftps://nas.local/` |
 
 The first time, if nobody vouches for the server's certificate, EDX Drive shows its fingerprint and asks. It's remembered, and you're told if it ever changes. A server with no encryption at all needs you to agree.
-
-**Windows and Samba shares:** connect the share in Windows, macOS or Linux first, and it's then listed when you add a location. On Windows you can choose **Folder** and type `\\server\share`.
 
 **SFTP** isn't supported yet.
 

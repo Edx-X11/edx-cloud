@@ -28,6 +28,7 @@ async function start() {
   drops();
   addEventListener("hashchange", go);
   listen();
+  offerUpdate();
   if (S.here && !S.ready && !remember("welcomed")) welcome();
   go();
 }
@@ -93,7 +94,7 @@ function listen() {
 }
 async function refresh() {
   try { S = await call("GET", "/api/state"); } catch (e) { if (e.code === 401) location.reload(); return; }
-  frame(); requests();
+  frame(); requests(); offerUpdate();
   if (route()[0] === "near") near.transfers?.();
   if (["links", "settings", "sync"].includes(route()[0]) && !page.contains(document.activeElement)) go(true);
 }
@@ -110,6 +111,42 @@ async function requests() {
   call("POST", "/api/transfer", { id: t.id, do: ok ? (ok.trust ? "trust" : "accept") : "decline" }).catch(() => {});
   if (ok && !t.text) location.hash = to("near");
   requests();
+}
+
+// a newer version, mentioned once per visit
+let offered = "";
+function offerUpdate() {
+  const u = S.update; if (!S.admin || !u?.latest || offered === u.latest + u.ready || S.updates === "auto" && !u.ready) return;
+  if (S.mobile && !S.here) return;
+  offered = u.latest + u.ready;
+  if (u.ready && u.how === "self") toast("EDX Drive " + u.latest + " is ready.", tried(startUpdate), "Restart");
+  else toast("EDX Drive " + u.latest + " is out.", () => location.hash = to("settings"), "Look");
+}
+async function startUpdate() {
+  await call("POST", "/api/update", { do: "start" }); source.close();
+  fill(app, h("div.gate", h("div.box", h("img", { src: "/edx-logo.png", alt: "" }), h("h1", "Starting the new version"), h("p.empty", "This page comes back by itself."))));
+  const old = S.version;
+  for (let i = 0; i < 90; i++) {
+    await new Promise(r => setTimeout(r, 1000));
+    try { const x = await fetch("/api/hello"); if (x.ok && (await x.json()).version !== old) return location.reload(); } catch {}
+  }
+  fill(app, h("div.gate", h("div.box", h("h1", "That's taking a while"), h("p", "Open EDX Drive again from its icon. If the new version won't start, the one before is beside it, with .old at the end of its name."))));
+}
+const phoneApp = () => window.EDXApp || window.webkit?.messageHandlers?.edx;
+function updateCard() {
+  const u = S.update, mode = S.updates || "";
+  const act = u.problem ? h("p.warn", u.problem + ".") : "";
+  const fetchIt = h("button.main", { disabled: u.busy, onclick: tried(async () => { await call("POST", "/api/update", { do: "fetch" }); }) }, icon("down"), u.busy ? "Fetching…" : "Get " + u.latest);
+  const what = !u.latest ? h("p.dim", `This is version ${S.version}` + (u.checked && !u.checked.startsWith("0001") ? `, the newest when it last looked (${when(u.checked)}).` : "."))
+    : u.how === "self" ? [h("p", `Version ${u.latest} is out. You have ${S.version}.`), u.ready ? h("button.main", { onclick: tried(startUpdate) }, icon("sync"), "Restart into it") : fetchIt]
+    : u.how === "android" ? [h("p", `Version ${u.latest} is out. You have ${S.version}.`), u.ready ? (window.EDXApp ? h("button.main", { onclick: () => window.EDXApp.install() }, icon("down"), "Install it") : h("p.dim", "It's ready: open EDX Drive on the phone to install it.")) : fetchIt]
+    : u.how === "altstore" ? h("p", `Version ${u.latest} is out. AltStore or SideStore brings it, if you added EDX Drive's source there. `, h("a", { href: "https://github.com/Edx-X11/edx-cloud/wiki/Updates", target: "_blank", rel: "noopener" }, "How"), ".")
+    : h("p", `Version ${u.latest} is out. This copy can't replace itself, so `, h("a", { href: u.page, target: "_blank", rel: "noopener" }, "fetch it here"), ".");
+  const pick = (v, t, n) => h("label.tick", h("input", { type: "radio", name: "updates", checked: mode === v, style: "width:20px;height:20px;min-height:0;accent-color:var(--deep);flex:none", onchange: tried(async () => { await call("POST", "/api/settings", { updates: v }); toast("Saved."); await refresh(); }) }), h("span", t, h("small", n)));
+  return h("div.card", h("h2", "Updates"), what, act, h("div", { style: "margin-top:14px" },
+    u.how === "self" || u.how === "android" ? pick("auto", "By themselves", u.how === "self" ? "Fetched, checked and started when nothing is being sent." : "Fetched and checked by themselves. Android may ask before the first one.") : "",
+    pick("", "Tell me", "Looks once a day and says when there's a new version."), pick("off", "Don't look", "You won't hear about security fixes.")),
+    h("button", { onclick: tried(async () => { await call("POST", "/api/update", { do: "look" }); await refresh(); go(true); if (!S.update.latest) toast("You have the newest version."); }) }, icon("search"), "Look now"));
 }
 
 // ------------------------------------------------------------------------------------------- the frame
@@ -440,13 +477,36 @@ async function addLocation() {
   const shut = () => document.querySelector("dialog[open]")?.close();
   await ask("Add a location", [
     h("ul.list", h("li", icon("folder"), h("div.grow", h("b", "Folder or disk"), h("small", "Anywhere on the computer EDX Drive runs on, USB disks too.")), h("button.main", { type: "button", onclick: tried(async () => { shut(); const path = await pickFolder(); if (path) added(await call("POST", "/api/locations", { path })); }) }, "Choose")),
-      h("li", icon("net"), h("div.grow", h("b", "Network drive"), h("small", "Another EDX Drive, a NAS or Nextcloud (WebDAV), or an FTP server.")), h("button", { type: "button", onclick: tried(async () => { shut(); await netForm(); }) }, "Connect")),
+      h("li", icon("net"), h("div.grow", h("b", "Network drive"), h("small", "Another EDX Drive, a NAS or Nextcloud (WebDAV), or an FTP server.")), h("button", { type: "button", onclick: tried(async () => { shut(); await findDrives(); }) }, "Connect")),
       disks.map(c => h("li", icon(c.network ? "net" : "disk"), h("div.grow", h("b", c.name), h("small.cut", (c.network ? "Network share · " : "") + c.path)), h("button", { type: "button", onclick: tried(async () => { shut(); added(await call("POST", "/api/locations", { path: c.path, name: c.name })); }) }, "Add"))),
       found.map(c => h("li", icon("cloud"), h("div.grow", h("b", c.name), h("small.cut", c.path)), h("button", { type: "button", onclick: tried(async () => { shut(); added(await call("POST", "/api/locations", { path: c.path, name: c.name, icon: c.kind })); }) }, "Add"))),
       ["google", "onedrive", "dropbox"].map(k => h("li", icon("cloud"), h("div.grow", h("b", clouds[k] + " account"), h("small", "Signs in on their own page. " + (S.keys[k] ? "" : "Needs a free app ID the first time."))), h("button", { type: "button", onclick: tried(async () => { shut(); await connect(k); }) }, "Connect")))),
-    h("p.dim", "For a Windows or Samba share, connect it in your file manager first and it's listed here. On Windows its address works too: choose Folder, then type \\\\server\\share."), h("p.dim", "iCloud Drive has no way in for other apps except the folder Apple's own app keeps: once that's on this computer it's listed here."),
+    !["windows", "darwin"].includes(S.system) && h("p.dim", "For a Windows or Samba share, connect it in your file manager first and it's listed here."), h("p.dim", "iCloud Drive has no way in for other apps except the folder Apple's own app keeps: once that's on this computer it's listed here."),
   ], null, { wide: true });
 }
+// findDrives looks for NAS boxes and the like, and offers to connect to each in the way it speaks
+async function findDrives() {
+  const can = ["windows", "darwin"].includes(S.system), ul = h("ul.list"), note = h("p.dim", "Looking for drives on your network…"), shut = () => document.querySelector("dialog[open]")?.close();
+  const use = d => async () => { shut(); if (d.kind === "smb") return can ? smbForm({ share: "\\\\" + d.ip + "\\", name: d.name }) : toast("Connect it in your file manager first: then it's listed under Add a location."); await netForm({ name: d.name, url: `${d.kind}://${d.ip}:${d.port}/${(d.path || "").replace(/^\//, "")}` }); };
+  const kinds = { smb: "Shared folders", https: "WebDAV", http: "WebDAV, not encrypted", ftp: "FTP" };
+  const done = ask("Network drives", [h("h3", "Found on your network"), note, ul, h("h3", { style: "margin:14px 0 8px" }, "Or type it in"), h("div.row.wrap", can && h("button", { type: "button", onclick: tried(async () => { shut(); await smbForm(); }) }, icon("net"), "Shared folder (Windows, NAS)"), h("button", { type: "button", onclick: tried(async () => { shut(); await netForm(); }) }, icon("cloud"), "WebDAV or FTP"))], null, { wide: true });
+  try {
+    const l = await call("GET", "/api/nas");
+    note.textContent = l.length ? "" : "Nothing announced itself. Plenty of drives don't: type its address below.";
+    fill(ul, l.map(d => h("li", icon("net"), h("div.grow", h("b", d.name), h("small", (kinds[d.kind] || d.kind) + " · " + d.ip)), h("button.main", { type: "button", onclick: tried(use(d)) }, "Connect"))));
+  } catch (e) { note.textContent = e.message; }
+  return done;
+}
+async function smbForm(was = {}) {
+  const mac = S.system === "darwin"; let id;
+  const ok = await ask("Connect a shared folder", [
+    field("Shared folder", "share", { required: true, value: was.share || "", placeholder: "\\\\nas\\photos", autocapitalize: "none", spellcheck: "false" }, "The computer, then the name of the folder it shares."),
+    field("Name", "user", { autocomplete: "off", autocapitalize: "none" }, "Your name on the NAS or that computer. Empty for a folder open to guests."),
+    mac ? h("p.dim", "Finder opens and asks for the password. This carries on once you've connected.") : field("Password", "password", { type: "password", autocomplete: "new-password" }), field("Call it", "name", { value: was.name || "", placeholder: "Photos on the NAS" })],
+    "Connect", { onsubmit: async f => { if (mac) toast("Connect in the Finder window."); id = await call("POST", "/api/smb", f); return true; } });
+  if (ok) { await added(id); toast("Connected."); }
+}
+
 // netForm connects to a drive on another computer, checking with the person before trusting anything unproven
 async function netForm(was = {}) {
   let last = { ...was };
@@ -530,10 +590,15 @@ async function settings() {
         h("form", { onsubmit(e) { e.preventDefault(); const f = e.target; tried(async () => { await set({ cert: f.cert.value, key: f.key.value }); f.cert.blur(); await refresh(); toast("Saved."); })(); } }, field("Certificate file", "cert", { value: st.cert, placeholder: "/etc/letsencrypt/live/…/fullchain.pem" }), field("Key file", "key", { value: st.key }), h("button", "Use it")))),
     h("div.card", h("h2", "Nearby"), save("This device's name", "name", { value: st.name, required: true }), tick("Let nearby devices send files here", "Other EDX Drives on your network can offer files and messages. You're asked each time.", "nearby", st.nearby), tick("Accept files without asking", "Only sensible on a network you trust. Messages always ask.", "autoTake", st.autoTake), (st.trusted || []).length > 0 && [h("b", "Always accepted"), h("ul.list", st.trusted.map(t => h("li", icon("check"), h("span.grow", t.name), h("button.plain", { onclick: tried(async () => { await set({ forget: t.id }); await refresh(); go(true); }) }, "Forget"))))], tick("Work with the LocalSend app too", "Finds phones and computers running LocalSend, and can be found by them. EDX Drives always use their own way between themselves.", "localSend", st.localSend), st.localSendProblem && h("p.warn", "LocalSend devices can't reach this one just now. Is the LocalSend app open on this computer? Only one can use its port."), save("PIN for senders", "PIN", { value: st.pin, placeholder: "None", autocomplete: "off" }),
       h("label.field", h("span", "Received files go in"), h("select", { onchange: tried(async e => { await set({ inbox: e.target.value }); toast("Saved."); }) }, S.locations.filter(l => l.can === "write").map(l => h("option", { value: l.id, selected: l.id === st.inbox }, l.name + " → Received"))))),
+    !S.mobile && S.system !== "freebsd" && h("div.card", h("h2", { windows: "In File Explorer", darwin: "In Finder" }[S.system] || "In your file manager"),
+      tick({ windows: "Show it all as a drive on this PC", darwin: "Show it all as a disk on this Mac" }[S.system] || "Show it all as a disk on this computer", "Everything here, clouds and network drives too, opens in any program. It comes back each time EDX Drive starts.", "mount", st.mount),
+      st.mount && (st.mounted ? h("p", h("span.good", "Connected" + (S.system === "windows" ? " as " + st.mounted.slice(0, 2) : "") + ". "), S.here && !S.user && h("button", { onclick: tried(() => call("POST", "/api/mount/open", {})) }, icon("folder"), "Open it")) : st.mountProblem ? h("p.warn", st.mountProblem) : h("p.dim", "Connecting…")),
+      S.system === "windows" && h("label.field", h("span", "Drive letter"), h("select", { style: "width:auto", onchange: tried(async e => { await set({ mountLetter: e.target.value }); toast("Saved."); }) }, h("option", { value: "" }, "Any that's free"), [..."DEFGHIJKLMNOPQRSTUVWXYZ"].map(c => h("option", { value: c + ":", selected: st.mountLetter === c + ":" }, c + ":")))),
+      S.system === "windows" && h("small", "Windows itself stops at files over about 50 MB this way. ", h("a", { href: "https://github.com/Edx-X11/edx-cloud/wiki/Network-Drives", target: "_blank", rel: "noopener" }, "How to raise that"), ".")),
     h("div.card", h("h2", "FTP"), tick("Offer files over FTP", "For cameras, scanners, TVs and older programs on your own network. It's never opened to the internet.", "ftp", st.ftp), st.ftpProblem && h("p.bad", st.ftpProblem),
       st.ftp && [h("p", "Connect to ", h("code", "ftp://" + (r.local[0] ? new URL(r.local[0]).hostname : location.hostname) + ":" + st.ftpPort), " with your EDX Drive name and password, choosing “FTP over TLS (explicit)”."), tick("Allow it without encryption", "Some devices can do no better. Anyone on your network could then read the password: give the device a person of its own who can see little.", "ftpPlain", st.ftpPlain), save("Port", "ftpPort", { type: "number", min: 1, max: 65535, value: String(st.ftpPort) })]),
     h("div.card", h("h2", "Locations"), h("ul.list", S.locations.map(l => h("li", icon(locIcon(l)), h("div.grow", h("b", l.name), h("small.cut", l.broken || l.path || clouds[l.kind])), h("button.plain.icon", { "aria-label": "More for " + l.name, onclick(e) { const b = e.currentTarget.getBoundingClientRect(); locMenu(l, b.right - 210, b.bottom); } }, icon("more"))))), h("button", { onclick: tried(addLocation) }, icon("plus"), "Add a location")),
-    you, !S.mobile && h("div.card", h("h2", "Running"), h("label.tick", h("input", { type: "checkbox", checked: !!st.atLogin, async onchange(e) { const b = e.target; try { await call("POST", "/api/login-item", { on: b.checked }); refresh(); } catch (x) { b.checked = !b.checked; oops(x); } } }), h("span", "Start with this computer", h("small", "EDX Drive starts by itself, without opening a window, when you sign in to the computer."))),
+    you, updateCard(), !S.mobile && h("div.card", h("h2", "Running"), h("label.tick", h("input", { type: "checkbox", checked: !!st.atLogin, async onchange(e) { const b = e.target; try { await call("POST", "/api/login-item", { on: b.checked }); refresh(); } catch (x) { b.checked = !b.checked; oops(x); } } }), h("span", "Start with this computer", h("small", "EDX Drive starts by itself, without opening a window, when you sign in to the computer."))),
       !S.user && h("button", { onclick: tried(async () => { if (await ask("Turn off EDX Drive?", h("p", "Your other devices can't reach your files until you open it again."), "Turn off")) { source.close(); await call("POST", "/api/quit", {}); fill(app, h("div.gate", h("div.box", h("img", { src: "/edx-logo.png", alt: "" }), h("h1", "EDX Drive is off"), h("p.empty", "You can close this page.")))); } }) }, "Turn off EDX Drive")),
     mine, signed, theme, h("div.card", h("h2", "Activity"), h("p", "Who signed in, what was shared and deleted, and who tried and couldn't."), h("a.btn", { href: to("activity") }, "Look")), h("div.card", h("h2", "Port"), save("Port for other devices", "port", { type: "number", min: 1, max: 65535, value: String(st.port) }, "Takes effect the next time EDX Drive starts.")), about());
 }

@@ -8,6 +8,8 @@ Get the newest version from [Releases](https://github.com/Edx-X11/edx-cloud/rele
 
 Your browser opens with your files. There's no other window. To stop it: **Settings → Turn off EDX Drive**.
 
+It keeps itself up to date if you let it: see [Updates](Updates).
+
 `edx-drive-cli.exe` in the same folder is for the [command line](Command-Line).
 
 ## Mac

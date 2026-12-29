@@ -18,6 +18,7 @@
 - [From anywhere](From-Anywhere)
 - [Servers and NAS](Servers)
 - [Security](Security)
+- [Updates](Updates)
 - [Command line](Command-Line)
 - [Troubleshooting](Troubleshooting)
 

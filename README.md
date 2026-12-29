@@ -39,9 +39,11 @@ Windows and macOS ask before opening it the first time: [what to click](https://
 - **Links:** with a password, an end date or a number of downloads, or as a drop box.
 - **Sync and backup:** two-way or one-way, on a schedule, between any two places.
 - **Clouds:** the folders OneDrive, Google Drive, Dropbox and iCloud Drive keep, or the first three directly.
-- **Network drives:** opens WebDAV, FTP and other EDX Drives, and is a WebDAV and FTP server itself.
+- **Network drives:** finds and opens a NAS or Windows share, WebDAV, FTP and other EDX Drives, and is a WebDAV and FTP server itself.
+- **In Explorer and Finder:** all of it as one ordinary drive on your computer.
 - **From anywhere:** asks your router for a port over HTTPS, only when you switch it on.
-- **People:** a sign-in each, with the locations you choose, two-step sign-in, app passwords and an activity log.
+- **People:** invite someone with a QR code, choose what they see, and add two-step sign-in with Google Authenticator, app passwords and an activity log.
+- **Updates:** keeps itself up to date on Windows, macOS, Linux, FreeBSD and Android, and through AltStore on iPhone.
 
 ![Two sync jobs](site/static/img/sync.jpg)
 

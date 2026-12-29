@@ -140,7 +140,10 @@ public class DriveService extends Service {
                 e.put("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts");
                 drive = b.redirectErrorStream(true).start();
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(drive.getInputStream()))) {
-                    for (String s; (s = r.readLine()) != null; ) if (!s.contains("token=")) Log.i(TAG, s);
+                    for (String s; (s = r.readLine()) != null; ) {
+                        if (s.equals("edx-update-ready")) Updater.install(this); // fetched, and its checksum is right
+                        else if (!s.contains("token=")) Log.i(TAG, s);
+                    }
                 }
                 drive.waitFor();
             } catch (IOException x) {

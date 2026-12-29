@@ -12,13 +12,15 @@ It keeps running when you leave it, so other devices can reach the phone. Some p
 
 In any other app, **Share → EDX Drive** copies files in.
 
-To update, open the newer APK. If Android says the app isn't installed or conflicts, remove the old one first. Files in the phone's own storage stay, but ones in the app's own folder go with it.
+It can keep itself up to date: see [Updates](Updates).
 
 ## iPhone and iPad
 
 iOS 15 or later. The `.ipa` isn't signed, because that takes a paid Apple developer account, so iOS won't open it by itself. A sideloading app signs it with your own Apple ID:
 
-- [AltStore](https://altstore.io/) or [Sideloadly](https://sideloadly.io/). With a free Apple ID it has to be refreshed every seven days.
+- [AltStore](https://altstore.io/) or [Sideloadly](https://sideloadly.io/). With a free Apple ID it has to be refreshed every seven days, which AltStore can do by itself.
+
+With AltStore or SideStore, add EDX Drive's source and new versions come by themselves too: see [Updates](Updates).
 
 What Apple doesn't allow:
 

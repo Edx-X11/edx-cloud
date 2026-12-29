@@ -107,6 +107,10 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        web.addJavascriptInterface(new Object() {
+            @android.webkit.JavascriptInterface
+            public void install() { Updater.install(MainActivity.this); }
+        }, "EDXApp"); // only the drive's own page is ever shown here, and all it can do is ask for the update that was fetched
         web.setDownloadListener((url, agent, how, type, size) -> download(url, URLUtil.guessFileName(url, how, type), type));
 
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 0);

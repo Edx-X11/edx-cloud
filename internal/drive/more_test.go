@@ -443,3 +443,102 @@ func TestSignedInDevices(t *testing.T) {
 	one.must(200, "GET", "/api/state", nil)
 	pat.must(200, "GET", "/api/state", nil)
 }
+
+// What Explorer and Finder are given: everything, for whoever has the secret, on this computer only.
+func TestAsADisk(t *testing.T) {
+	w := start(t)
+	w.write("a.txt", "hello")
+	w.mu.Lock()
+	w.cfg.Mount, w.cfg.MountKey = true, "0123456789abcdef"
+	w.mu.Unlock()
+	d, err := netdrive.New(netdrive.Config{URL: w.local.URL + w.mountPath(), Plain: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l, err := d.List(t.Context(), "."); err != nil || len(l) != 1 || l[0].Name != "Files" {
+		t.Fatal(l, err)
+	}
+	if err := d.Put(t.Context(), "Files/b c.txt", 2, strings.NewReader("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Rename(t.Context(), "Files/b c.txt", "Files/d.txt"); err != nil || w.read("d.txt") != "hi" {
+		t.Error(err)
+	}
+	c := newClient(t, w.local)
+	for _, p := range []string{"/mnt/wrong/EDX-Drive/", "/mnt//EDX-Drive/", "/mnt/", "/mnt/0123456789abcdef/"} {
+		if r := c.raw("PROPFIND", p, nil); r.StatusCode != 404 {
+			t.Error(p, r.Status)
+		}
+	}
+	if r := newClient(t, w.remote).raw("PROPFIND", w.mountPath(), nil); r.StatusCode == 207 {
+		t.Error("open to other devices")
+	}
+	w.mu.Lock()
+	w.cfg.Mount = false
+	w.mu.Unlock()
+	if _, err := d.List(t.Context(), "."); err == nil {
+		t.Error("still there when it's switched off")
+	}
+	if s := w.here.must(200, "GET", "/api/state", nil); strings.Contains(s, "0123456789abcdef") {
+		t.Error("the page is told the secret")
+	}
+}
+
+func TestVersions(t *testing.T) {
+	for _, x := range []struct {
+		a, b string
+		want bool
+	}{{"v2.0.1", "2.0.0", true}, {"2.0.10", "2.0.9", true}, {"2.1.0", "2.0.99", true}, {"3.0.0", "2.9.9", true}, {"2.0.0", "2.0.0", false}, {"1.9.9", "2.0.0", false}, {"2.0.1", "dev", false}, {"2.0.1", "0.0.7", false}, {"2.0", "1.0.0", false}, {"2.0.-1", "1.0.0", false}, {"", "1.0.0", false}} {
+		if newer(x.a, x.b) != x.want {
+			t.Error(x)
+		}
+	}
+	for _, x := range [][2]string{{"windows", "amd64"}, {"windows", "arm64"}, {"darwin", "arm64"}, {"linux", "arm"}, {"freebsd", "amd64"}} {
+		if assetName(x[0], x[1], false) == "" {
+			t.Error(x)
+		}
+	}
+}
+
+func TestSharedFolders(t *testing.T) {
+	for in, want := range map[string]string{`\\nas\photos`: "nas photos", "//nas.local/my photos/2024/": "nas.local my photos/2024", "smb://192.168.1.9/x": "192.168.1.9 x", `nas\a$`: "nas a$"} {
+		if h, s, err := shareOf(in); err != nil || h+" "+s != want {
+			t.Error(in, h, s, err)
+		}
+	}
+	for _, in := range []string{"", "nas", `\\nas`, `\\-x\y`, `\\nas\..`, `\\nas\a\..\b`, "\\\\nas\\a\nb", `\\n as\x`, `\\nas\a"b`} {
+		if h, s, err := shareOf(in); err == nil {
+			t.Error(in, "was taken as", h, s)
+		}
+	}
+}
+
+func TestFindingNAS(t *testing.T) {
+	l := func(s string) string {
+		out := ""
+		for _, p := range strings.Split(s, ".") {
+			out += string(rune(len(p))) + p
+		}
+		return out + "\x00"
+	}
+	// an answer as a NAS sends it: PTR with a pointer back, SRV, and TXT with a path
+	head := "\x00\x00\x84\x00\x00\x00\x00\x02\x00\x00\x00\x02"
+	b := head + l("_smb._tcp.local") + "\x00\x0c\x00\x01\x00\x00\x00\x78\x00\x08\x05Attic\xc0\x0c"
+	b += l("_webdavs._tcp.local") + "\x00\x0c\x00\x01\x00\x00\x00\x78" + "\x00\x19" + l("Dav._webdavs._tcp.local")
+	b += l("Dav._webdavs._tcp.local") + "\x00\x21\x80\x01\x00\x00\x00\x78\x00\x0a\x00\x00\x00\x00\x13\x8e" + "\x02hi\x00"
+	b += l("Dav._webdavs._tcp.local") + "\x00\x10\x80\x01\x00\x00\x00\x78\x00\x0a\x09path=/dav"
+	got := parseShared([]byte(b), "192.168.1.9")
+	want := []Shared{{"smb", "Attic", "192.168.1.9", 445, ""}, {"https", "Dav", "192.168.1.9", 5006, "/dav"}}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("%+v", got)
+	}
+	for i := range len(b) { // whatever arrives, it mustn't fall over
+		parseShared([]byte(b[:i]), "x")
+		c := []byte(b)
+		c[i] ^= 0xff
+		parseShared(c, "x")
+	}
+	if q := question(); len(q) < 60 {
+		t.Error(q)
+	}
+}

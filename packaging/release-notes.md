@@ -8,7 +8,7 @@
 | Any other Linux | `EDX-Drive-@V@-linux-x86_64.tar.gz`, `-arm64` or `-armv7` |
 | FreeBSD | `EDX-Drive-@V@-freebsd-x86_64.tar.gz` or `-arm64` |
 | Android 10 and later | `EDX-Drive-@V@-android.apk` |
-| iPhone and iPad (iOS 15 or later) | `EDX-Drive-@V@-ios-unsigned.ipa`: needs a sideloading app such as AltStore or Sideloadly to sign it |
+| iPhone and iPad (iOS 15 or later) | `EDX-Drive-@V@-ios-unsigned.ipa`: needs a sideloading app such as AltStore or Sideloadly to sign it. In AltStore, add the source `https://edx-x11.github.io/edx-cloud/altstore.json` |
 
-None of these are signed with paid certificates, so Windows and macOS ask before opening them the first time: the wiki shows [what to click](https://github.com/Edx-X11/edx-cloud/wiki/Installing). Check a download with `sha256sum -c SHA256SUMS`.
+None of these are signed with paid certificates, so Windows and macOS ask before opening them the first time: the wiki shows [what to click](https://github.com/Edx-X11/edx-cloud/wiki/Installing). Copies you have already [can update themselves](https://github.com/Edx-X11/edx-cloud/wiki/Updates). Check a download with `sha256sum -c SHA256SUMS`.
 

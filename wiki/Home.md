@@ -10,6 +10,8 @@ EDX Drive turns a computer or phone into a drive that your other devices can ope
 | reach my files when I'm out | [From anywhere](From-Anywhere) |
 | back up to a NAS, a disk or a cloud | [Sync and backup](Sync-and-Backup) |
 | use OneDrive, Google Drive, Dropbox or iCloud | [Cloud drives](Cloud-Drives) |
+| have it all as a drive in Explorer or Finder | [Network drives, WebDAV and FTP](Network-Drives) |
+| let my partner or family in | [Getting started](Getting-Started) |
 | open a NAS, or let a scanner save here | [Network drives, WebDAV and FTP](Network-Drives) |
 | run it on a computer with no screen | [Servers and NAS](Servers) |
 

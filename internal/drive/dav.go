@@ -103,6 +103,26 @@ func davStatus(err error) int {
 
 func (a *App) dav(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
+	if r.Method != "OPTIONS" {
+		u, err := a.basic(r)
+		if err != nil {
+			if errors.Is(err, errWait) {
+				http.Error(w, err.Error(), 429)
+				return
+			}
+			h.Set("WWW-Authenticate", `Basic realm="EDX Drive", charset="UTF-8"`)
+			http.Error(w, err.Error(), 401)
+			return
+		}
+		a.davServe(w, r, u, "/dav")
+		return
+	}
+	a.davServe(w, r, nil, "/dav")
+}
+
+// davServe answers for somebody who has been let in, with everything under top.
+func (a *App) davServe(w http.ResponseWriter, r *http.Request, u *User, top string) {
+	h := w.Header()
 	h.Set("DAV", "1, 2")
 	h.Set("MS-Author-Via", "DAV")
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'")
@@ -110,19 +130,9 @@ func (a *App) dav(w http.ResponseWriter, r *http.Request) {
 		h.Set("Allow", "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, MOVE, COPY, PROPFIND, PROPPATCH, LOCK, UNLOCK")
 		return
 	}
-	u, err := a.basic(r)
-	if err != nil {
-		if errors.Is(err, errWait) {
-			http.Error(w, err.Error(), 429)
-			return
-		}
-		h.Set("WWW-Authenticate", `Basic realm="EDX Drive", charset="UTF-8"`)
-		http.Error(w, err.Error(), 401)
-		return
-	}
 	places := a.davPlaces(u)
 	find := func(full string) (loc, p string, err error) {
-		full = strings.TrimPrefix(strings.TrimPrefix(full, "/dav"), "/")
+		full = strings.TrimPrefix(strings.TrimPrefix(full, top), "/")
 		n, rest, _ := strings.Cut(full, "/")
 		if n == "" {
 			return "", "", nil
@@ -144,10 +154,10 @@ func (a *App) dav(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "open this address with a WebDAV program, such as your file manager", 405)
 			return
 		}
-		list := []davProp{davEntry("/dav/", Entry{Name: "EDX Drive", Dir: true})}
+		list := []davProp{davEntry(top+"/", Entry{Name: "EDX Drive", Dir: true})}
 		if r.Header.Get("Depth") != "0" {
 			for n := range places {
-				list = append(list, davEntry("/dav/"+n+"/", Entry{Name: n, Dir: true}))
+				list = append(list, davEntry(top+"/"+n+"/", Entry{Name: n, Dir: true}))
 			}
 		}
 		davSend(w, 207, davAnswer{NS: "DAV:", List: list})
@@ -250,7 +260,7 @@ func (a *App) dav(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(201)
 	case "MOVE", "COPY":
 		d, err := url.Parse(r.Header.Get("Destination"))
-		if err != nil || !strings.HasPrefix(d.Path, "/dav/") {
+		if err != nil || !strings.HasPrefix(d.Path, top+"/") {
 			http.Error(w, "that isn't here", 502)
 			return
 		}
