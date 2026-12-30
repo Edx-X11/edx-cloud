@@ -38,8 +38,11 @@ other=$(api POST /api/locations -H 'Content-Type: application/json' -d '{"path":
 job() { api POST /api/sync -H 'Content-Type: application/json' -d "{\"name\":\"$1\",\"mode\":\"$2\",\"every\":5,\"a\":{\"loc\":\"$phone\",\"path\":\"$3\"},\"b\":{\"loc\":\"$other\",\"path\":\"$4\"}}"; }
 said() { api GET /api/state | python3 -c 'import json,sys; print([(j["name"], j.get("said",""), j.get("bad",False)) for j in json.load(sys.stdin)["jobs"]])'; }
 job Camera both DCIM Phone/DCIM; job Android backup Android Phone/Android
-for i in $(seq 40); do s=$(said); case $s in *"''"*) sleep 2 ;; *) break ;; esac; done
-echo "$s"; case $s in *"301 copied across"*) ;; *) adb logcat -d | grep EDXDrive | tail -40; exit 1 ;; esac
+set +x; for i in $(seq 100); do s=$(said); case $s in *"''"*) sleep 2 ;; *) break ;; esac; done; set -x
+echo "$s"; adb shell 'find /sdcard/DCIM /sdcard/Other /sdcard/Android -type f' | grep -v '/p[0-9]*.jpg' || true
+[ "$(adb shell 'ls /sdcard/Other/Phone/DCIM/Camera | wc -l' | tr -d '\r')" = 301 ] || { adb logcat -d | grep EDXDrive | tail -40; exit 1; }
+api POST /api/sync/do -H 'Content-Type: application/json' -d "{\"id\":\"$(api GET /api/state | python3 -c 'import json,sys; print(json.load(sys.stdin)["jobs"][0]["id"])')\",\"do\":\"run\"}"; sleep 12; again=$(said); echo "again: $again"
+case $again in *"('Camera', 'everything matches'"*) ;; *) echo "::warning::busy with nothing: $again" ;; esac
 case $s in *True*) echo "a job went wrong"; exit 1 ;; esac
 adb shell ls -l /sdcard/Other/Phone/DCIM/Camera/one.jpg | grep 2020-01-02
 adb shell 'content query --uri content://media/external/images/media --projection _data' | grep -c Other/Phone || true

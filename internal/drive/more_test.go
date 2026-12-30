@@ -593,6 +593,9 @@ func TestPhoneSync(t *testing.T) {
 		t.Error(s)
 	}
 	// one side can't tell capitals apart
+	if _, err := os.Stat(filepath.Join(db, "My phone/dcim")); err == nil {
+		return // nor can this computer, so there's no trying it
+	}
 	put(db, "My phone/DCIM/Camera/1.JPG", "other")
 	w.stores[a] = blur{real}
 	if s := go1(); !strings.Contains(s, "capitals") {
@@ -631,10 +634,18 @@ func TestPhoneLocation(t *testing.T) {
 	if a.cfg.Name != "Pixel 8" || len(a.cfg.Locations) != 2 || a.cfg.location(a.cfg.PhoneLoc).Path != phone {
 		t.Error(a.cfg.Name, a.cfg.Locations)
 	}
+	shut := func(a *App) {
+		for _, s := range a.stores {
+			s.(*folder).root.Close()
+		}
+		a.staging.root.Close()
+	}
 	a.edit(func(c *Config) error { c.removeLocation(c.PhoneLoc); return nil })
+	shut(a)
 	if a, err = New(o); err != nil || len(a.cfg.Locations) != 1 {
 		t.Error("it came back after being taken out", err)
 	}
+	shut(a)
 }
 
 func TestDavKeepsDates(t *testing.T) {
