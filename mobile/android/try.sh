@@ -26,7 +26,7 @@ adb root; sleep 4; adb wait-for-device; adb forward tcp:8442 tcp:8442; adb forwa
 curl -fsS -c jar -o /dev/null -L "$(key)"
 was=$(pid); [ -n "$was" ]
 api GET /api/state > state.json; python3 -c 'import json; s=json.load(open("state.json")); print(s["name"], s["phone"], [(l["name"], l["path"]) for l in s["locations"]]); assert s["phone"]["files"]; open("ids","w").write(s["phone"]["loc"]+" "+[l["id"] for l in s["locations"] if l["name"]=="Files"][0])'
-read -r phone files < ids
+read -r phone files < ids || true
 adb shell 'mkdir -p /sdcard/DCIM/Camera /sdcard/Pictures/.thumbnails; echo one > /sdcard/DCIM/Camera/one.jpg; echo x > /sdcard/Pictures/.thumbnails/x; for i in $(seq 300); do echo "photo $i" > /sdcard/DCIM/Camera/p$i.jpg; done; touch -t 202001020304 /sdcard/DCIM/Camera/one.jpg'
 adb shell 'mkdir -p /sdcard/Android/data; ls /sdcard/Android'
 echo hello > up.txt
@@ -49,20 +49,20 @@ adb exec-out screencap -p > screens/after-sync.png
 # the drive dies: the app stays, starts it again, and its page comes back
 adb logcat -c; app=$(adb shell pidof xyz.etworks.edxdrive | tr -d '\r')
 adb shell kill -SEGV "$was"; sleep 12
-new=$(pid); [ -n "$new" ] && [ "$new" != "$was" ]
+new=$(pid); [ -n "$new" ] && [ "$new" != "$was" ] || { echo "it didn't start again: '$new'"; adb logcat -d | grep EDXDrive | tail -40; exit 1; }
 [ "$(adb shell pidof xyz.etworks.edxdrive | tr -d '\r')" = "$app" ]
-adb logcat -d | grep -m1 TROUBLE
+adb logcat -d | grep -m1 TROUBLE || { echo 'nothing was kept about why'; exit 1; }
 adb exec-out screencap -p > screens/came-back.png
 # so does Android taking the page's own process away
-for p in $(adb shell ps -A -o PID,NAME | grep -i 'webview.*sandboxed\|sandboxed_process' | awk '{print $1}'); do adb shell kill -9 "$p"; done
+for p in $(adb shell ps -A -o PID,NAME | grep -i 'webview.*sandboxed\|sandboxed_process' | awk '{print $1}'); do adb shell kill -9 "$p" || true; done
 sleep 10
 [ "$(adb shell pidof xyz.etworks.edxdrive | tr -d '\r')" = "$app" ] || { adb logcat -d | tail -80; exit 1; }
 adb logcat -d | grep -m1 "page's process went" || echo "::warning::the page's process wasn't seen going"
 adb exec-out screencap -p > screens/page-back.png
-! adb logcat -d | grep -E 'FATAL EXCEPTION'
+if adb logcat -d | grep -A12 -E 'FATAL EXCEPTION'; then exit 1; fi
 # with the permission taken away and given back, it follows
 adb shell am start -W -n xyz.etworks.edxdrive/.MainActivity
-curl -fsS -c jar -o /dev/null -L "$(key)"; said
+curl -fsS -c jar -o /dev/null -L "$(key)"; said || true
 set +x; for n in after-sync came-back page-back; do echo "PICTURE $n"; base64 -w 4000 screens/$n.png; echo ENDPICTURE; done; set -x
 adb unroot || true; sleep 3; adb wait-for-device; adb forward tcp:18443 tcp:8443
 # turned off, it stops
