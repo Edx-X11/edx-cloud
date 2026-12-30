@@ -61,12 +61,15 @@ func (a *App) thumb(ctx context.Context, loc string, s Store, p string) (string,
 }
 
 func shrink(b []byte) ([]byte, error) {
-	c, _, err := image.DecodeConfig(bytes.NewReader(b))
+	c, kind, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil {
 		return nil, err
 	}
 	if c.Width < 1 || c.Height < 1 || c.Width > 30_000 || c.Height > 30_000 || c.Width*c.Height > 50_000_000 {
 		return nil, errNoThumb // a small file can claim to be an enormous picture
+	}
+	if kind != "jpeg" && c.Width*c.Height > 24_000_000 {
+		return nil, errNoThumb // these take four times the memory
 	}
 	m, _, err := image.Decode(bytes.NewReader(b))
 	if err != nil {

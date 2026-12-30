@@ -542,3 +542,109 @@ func TestFindingNAS(t *testing.T) {
 		t.Error(q)
 	}
 }
+
+// what a phone's files are like: folders nobody may open, dates that matter, and names that differ only in capitals
+func TestPhoneSync(t *testing.T) {
+	w := start(t)
+	a, da := w.add("Phone")
+	b, db := w.add("Computer")
+	at := time.Now().Add(-1000 * time.Hour).Truncate(time.Second)
+	put := func(dir, name, text string) {
+		p := filepath.Join(dir, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(text), 0o644)
+		os.Chtimes(p, at, at)
+	}
+	put(da, "DCIM/Camera/1.jpg", "one")
+	put(da, "DCIM/Camera/.pending-2.jpg", "half")
+	put(da, "DCIM/.thumbnails/1.jpg", "small")
+	put(da, "Android/data/app/secret", "s")
+	put(da, "Android/media/app/voice", "v")
+	w.cfg.Jobs = []Job{{ID: "p", Name: "Phone", A: Place{a, ""}, B: Place{b, "My phone"}, Mode: "both"}}
+	real := w.stores[a]
+	defer func() { w.stores[a] = real }()
+	w.stores[a] = shy{real}
+	go1 := func() string {
+		w.runJob(context.Background(), "p", false)
+		return w.cfg.Jobs[0].Said
+	}
+	if s := go1(); s != "2 copied across" {
+		t.Fatal(s)
+	}
+	i, err := os.Stat(filepath.Join(db, "My phone/DCIM/Camera/1.jpg"))
+	if err != nil || !i.ModTime().Equal(at) {
+		t.Error("the photo's date was lost:", err)
+	}
+	// a folder that closes isn't a folder that was emptied
+	w.stores[a] = real
+	go1()
+	w.stores[a] = shy{real}
+	if s := go1(); s != "everything matches" {
+		t.Error(s)
+	}
+	if _, err := os.Stat(filepath.Join(db, "My phone/Android/data/app/secret")); err != nil {
+		t.Error("deleted what it couldn't see")
+	}
+	// stopped before it finished: what's there with the same date isn't read again
+	os.Remove(w.syncFile("p"))
+	os.WriteFile(filepath.Join(da, "DCIM/Camera/1.jpg"), []byte("two"), 0o644)
+	os.Chtimes(filepath.Join(da, "DCIM/Camera/1.jpg"), at, at)
+	if s := go1(); s != "everything matches" {
+		t.Error(s)
+	}
+	// one side can't tell capitals apart
+	put(db, "My phone/DCIM/Camera/1.JPG", "other")
+	w.stores[a] = blur{real}
+	if s := go1(); !strings.Contains(s, "capitals") {
+		t.Error(s)
+	}
+	if x, _ := os.ReadFile(filepath.Join(da, "DCIM/Camera/1.jpg")); string(x) != "two" {
+		t.Error("one photo replaced another")
+	}
+}
+
+type shy struct{ Store }
+
+func (s shy) List(ctx context.Context, p string) ([]Entry, error) {
+	if p == "Android/data" {
+		return nil, os.ErrPermission
+	}
+	return s.Store.List(ctx, p)
+}
+
+type blur struct{ Store }
+
+func (s blur) Stat(ctx context.Context, p string) (Entry, error) {
+	if e, err := s.Store.Stat(ctx, p); err == nil {
+		return e, nil
+	}
+	return s.Store.Stat(ctx, strings.Replace(p, "JPG", "jpg", 1))
+}
+
+func TestPhoneLocation(t *testing.T) {
+	phone, dir := t.TempDir(), t.TempDir()
+	o := Options{Dir: dir, Files: t.TempDir(), Mobile: true, Phone: phone, Name: "Pixel 8"}
+	a, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.cfg.Name != "Pixel 8" || len(a.cfg.Locations) != 2 || a.cfg.location(a.cfg.PhoneLoc).Path != phone {
+		t.Error(a.cfg.Name, a.cfg.Locations)
+	}
+	a.edit(func(c *Config) error { c.removeLocation(c.PhoneLoc); return nil })
+	if a, err = New(o); err != nil || len(a.cfg.Locations) != 1 {
+		t.Error("it came back after being taken out", err)
+	}
+}
+
+func TestDavKeepsDates(t *testing.T) {
+	w := start(t)
+	id, dir := w.add("Dates")
+	at := time.Unix(1_600_000_000, 0)
+	s := w.stores[id].(*folder)
+	s.Put(t.Context(), "x", 1, strings.NewReader("x"))
+	s.setTime("x", at)
+	if i, err := os.Stat(filepath.Join(dir, "x")); err != nil || !i.ModTime().Equal(at) || i.Mode().Perm()&0o600 != 0o600 {
+		t.Error(i, err)
+	}
+}

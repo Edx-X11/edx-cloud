@@ -18,6 +18,53 @@ adb logcat -d | grep -iE 'EDXDrive|AndroidRuntime|chromium' | tail -40 || true
 grep -o 'text="[^"]\{2,\}"' screens/ui.xml | head -30 || true
 set +x; echo PICTURE; base64 -w 4000 screens/android.png; echo ENDPICTURE; set -x
 grep -q "Welcome to EDX Drive" screens/ui.xml || echo "::warning::the page's words weren't found on the screen: look at the picture"
+# saving files, and syncing the phone's own: what 2.0.1 stopped at. Being root here is only to read the page's address.
+api() { local m=$1 u=$2; shift 2; curl -fsS --max-time 30 -b jar -H 'X-EDX: 1' -X "$m" "http://127.0.0.1:8442$u" "$@"; }
+pid() { adb shell pidof libedxdrive.so | tr -d '\r'; }
+key() { adb shell cat /data/data/xyz.etworks.edxdrive/files/ready | tr -d '\r'; }
+adb root; sleep 4; adb wait-for-device; adb forward tcp:8442 tcp:8442; adb forward tcp:18443 tcp:8443
+curl -fsS -c jar -o /dev/null -L "$(key)"
+was=$(pid); [ -n "$was" ]
+api GET /api/state > state.json; python3 -c 'import json; s=json.load(open("state.json")); print(s["name"], s["phone"], [(l["name"], l["path"]) for l in s["locations"]]); assert s["phone"]["files"]; open("ids","w").write(s["phone"]["loc"]+" "+[l["id"] for l in s["locations"] if l["name"]=="Files"][0])'
+read -r phone files < ids
+adb shell 'mkdir -p /sdcard/DCIM/Camera /sdcard/Pictures/.thumbnails; echo one > /sdcard/DCIM/Camera/one.jpg; echo x > /sdcard/Pictures/.thumbnails/x; for i in $(seq 300); do echo "photo $i" > /sdcard/DCIM/Camera/p$i.jpg; done; touch -t 202001020304 /sdcard/DCIM/Camera/one.jpg'
+adb shell 'mkdir -p /sdcard/Android/data; ls /sdcard/Android'
+echo hello > up.txt
+api PUT "/api/upload?loc=$files&path=up.txt&id=try1&offset=0&total=6&exists=replace" -H 'Content-Type: application/octet-stream' --data-binary @up.txt || { sleep 3; adb logcat -d | grep -E 'EDXDrive' | tail -60; exit 1; }
+adb shell cat '"/sdcard/EDX Drive/up.txt"' | grep hello
+[ "$(pid)" = "$was" ] || { echo "saving a file stopped the drive"; adb logcat -d | grep EDXDrive | tail -60; exit 1; }
+adb shell mkdir -p /data/local/tmp/other; adb shell mkdir -p /sdcard/Other
+other=$(api POST /api/locations -H 'Content-Type: application/json' -d '{"path":"/storage/emulated/0/Other","name":"Other"}' | tr -d '"')
+job() { api POST /api/sync -H 'Content-Type: application/json' -d "{\"name\":\"$1\",\"mode\":\"$2\",\"every\":5,\"a\":{\"loc\":\"$phone\",\"path\":\"$3\"},\"b\":{\"loc\":\"$other\",\"path\":\"$4\"}}"; }
+said() { api GET /api/state | python3 -c 'import json,sys; print([(j["name"], j.get("said",""), j.get("bad",False)) for j in json.load(sys.stdin)["jobs"]])'; }
+job Camera both DCIM Phone/DCIM; job Android backup Android Phone/Android
+for i in $(seq 40); do s=$(said); case $s in *"''"*) sleep 2 ;; *) break ;; esac; done
+echo "$s"; case $s in *"301 copied across"*) ;; *) adb logcat -d | grep EDXDrive | tail -40; exit 1 ;; esac
+case $s in *True*) echo "a job went wrong"; exit 1 ;; esac
+adb shell ls -l /sdcard/Other/Phone/DCIM/Camera/one.jpg | grep 2020-01-02
+adb shell 'content query --uri content://media/external/images/media --projection _data' | grep -c Other/Phone || true
+[ "$(pid)" = "$was" ]
+adb exec-out screencap -p > screens/after-sync.png
+
+# the drive dies: the app stays, starts it again, and its page comes back
+adb logcat -c; app=$(adb shell pidof xyz.etworks.edxdrive | tr -d '\r')
+adb shell kill -SEGV "$was"; sleep 12
+new=$(pid); [ -n "$new" ] && [ "$new" != "$was" ]
+[ "$(adb shell pidof xyz.etworks.edxdrive | tr -d '\r')" = "$app" ]
+adb logcat -d | grep -m1 TROUBLE
+adb exec-out screencap -p > screens/came-back.png
+# so does Android taking the page's own process away
+for p in $(adb shell ps -A -o PID,NAME | grep -i 'webview.*sandboxed\|sandboxed_process' | awk '{print $1}'); do adb shell kill -9 "$p"; done
+sleep 10
+[ "$(adb shell pidof xyz.etworks.edxdrive | tr -d '\r')" = "$app" ] || { adb logcat -d | tail -80; exit 1; }
+adb logcat -d | grep -m1 "page's process went" || echo "::warning::the page's process wasn't seen going"
+adb exec-out screencap -p > screens/page-back.png
+! adb logcat -d | grep -E 'FATAL EXCEPTION'
+# with the permission taken away and given back, it follows
+adb shell am start -W -n xyz.etworks.edxdrive/.MainActivity
+curl -fsS -c jar -o /dev/null -L "$(key)"; said
+set +x; for n in after-sync came-back page-back; do echo "PICTURE $n"; base64 -w 4000 screens/$n.png; echo ENDPICTURE; done; set -x
+adb unroot || true; sleep 3; adb wait-for-device; adb forward tcp:18443 tcp:8443
 # turned off, it stops
 adb shell am force-stop xyz.etworks.edxdrive; sleep 2
 ! curl -fsk --max-time 3 https://127.0.0.1:18443/api/hello

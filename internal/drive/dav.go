@@ -240,6 +240,13 @@ func (a *App) davServe(w http.ResponseWriter, r *http.Request, u *User, top stri
 		if bad(a.putAny(ctx, s, p, size, r.Body)) {
 			return
 		}
+		// the date of the file this is a copy of, the way Nextcloud and rclone say it
+		if n, err := strconv.ParseInt(r.Header.Get("X-OC-Mtime"), 10, 64); err == nil && n > 0 && n < 1<<36 {
+			if f, ok := s.(*folder); ok {
+				f.setTime(p, time.Unix(n, 0))
+				w.Header().Set("X-OC-Mtime", "accepted")
+			}
+		}
 		a.tell("files")
 		w.WriteHeader(map[bool]int{true: 204, false: 201}[had == nil])
 	case "DELETE":

@@ -46,19 +46,31 @@ public class MainActivity extends Activity {
     private WebView web;
     private TextView wait;
     private ValueCallback<Uri[]> chooser;
-    private String home;
-    private boolean asked;
+    private String home, shown;
+    private boolean asked, looking, fresh;
+    private int tries;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Trouble.watch(this);
+        fresh = b == null;
         FrameLayout f = new FrameLayout(this);
         f.setFitsSystemWindows(true);
         f.setBackgroundColor(getColor(R.color.night));
-        web = new WebView(this);
+        wait = new TextView(this);
+        try {
+            web = new WebView(this);
+        } catch (RuntimeException e) { // it's being updated, or has been turned off
+            wait.setText("EDX Drive needs “Android System WebView”. Turn it on or update it in the Play Store, then open EDX Drive again.");
+            wait.setPadding(48, 200, 48, 48);
+            setContentView(wait);
+            return;
+        }
         web.setBackgroundColor(getColor(R.color.night));
         web.setVisibility(View.INVISIBLE);
-        wait = new TextView(this);
+        wait.setPadding(48, 48, 48, 48);
+        wait.setTextIsSelectable(true);
         wait.setText("Starting EDX Drive…");
         wait.setTextColor(Color.rgb(0xf1, 0xdf, 0xe3));
         wait.setTextSize(17);
@@ -80,15 +92,41 @@ public class MainActivity extends Activity {
                 if (home != null && u.toString().startsWith(home)) return false;
                 try {
                     if ("https".equals(u.getScheme()) || "http".equals(u.getScheme())) startActivity(new Intent(Intent.ACTION_VIEW, u));
-                } catch (ActivityNotFoundException e) {
+                } catch (RuntimeException e) {
                     say("There's no browser to open that with.");
                 }
                 return true;
             }
 
+            private boolean failed;
+
+            @Override
+            public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
+                failed = false;
+            }
+
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest r, android.webkit.WebResourceError e) {
+                if (!r.isForMainFrame()) return;
+                failed = true; // it's starting again: try once it says where it is
+                shown = null;
+                web.setVisibility(View.INVISIBLE);
+                wait.setVisibility(View.VISIBLE);
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail d) {
+                // Android stopped the part that draws the page, often to get memory back. Without this the app would go too.
+                android.util.Log.w("EDXDrive", "the page's process went");
+                ((FrameLayout) v.getParent()).removeView(v);
+                v.destroy();
+                main.post(MainActivity.this::recreate);
+                return true;
+            }
+
             @Override
             public void onPageFinished(WebView v, String url) {
-                if (home == null || !url.startsWith(home)) return;
+                if (home == null || !url.startsWith(home) || failed) return;
                 web.setVisibility(View.VISIBLE);
                 wait.setVisibility(View.GONE);
             }
@@ -100,7 +138,7 @@ public class MainActivity extends Activity {
                 chooser = done;
                 try {
                     startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), CHOOSE);
-                } catch (ActivityNotFoundException e) {
+                } catch (RuntimeException e) {
                     chooser = null;
                     return false;
                 }
@@ -110,7 +148,19 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Object() {
             @android.webkit.JavascriptInterface
             public void install() { Updater.install(MainActivity.this); }
-        }, "EDXApp"); // only the drive's own page is ever shown here, and all it can do is ask for the update that was fetched
+            /** Asks for all the phone's files. */
+            @android.webkit.JavascriptInterface
+            public void files() { main.post(MainActivity.this::allow); }
+            /** Whether Android lets it carry on with the screen off. */
+            @android.webkit.JavascriptInterface
+            public boolean rested() { return ((android.os.PowerManager) getSystemService(POWER_SERVICE)).isIgnoringBatteryOptimizations(getPackageName()); }
+            @android.webkit.JavascriptInterface
+            public void rest() { main.post(MainActivity.this::carryOn); }
+            @android.webkit.JavascriptInterface
+            public String trouble() { return Trouble.last(MainActivity.this); }
+            @android.webkit.JavascriptInterface
+            public void forget() { Trouble.forget(MainActivity.this); }
+        }, "EDXApp"); // only the drive's own page is ever shown here, and Android asks the person about everything this can start
         web.setDownloadListener((url, agent, how, type, size) -> download(url, URLUtil.guessFileName(url, how, type), type));
 
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 0);
@@ -120,20 +170,44 @@ public class MainActivity extends Activity {
 
     private void ask() {
         new AlertDialog.Builder(this).setTitle("Use this phone's files?").setMessage("EDX Drive can look after all the files on this phone, and share the ones you choose. If you'd rather not, it keeps a folder of its own.")
-                .setPositiveButton("Allow", (d, w) -> {
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        try {
-                            startActivityForResult(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())), ACCESS);
-                        } catch (ActivityNotFoundException e) {
-                            startActivityForResult(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), ACCESS);
-                        }
-                    } else requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, ACCESS);
-                }).setNegativeButton("Its own folder", (d, w) -> begin()).setCancelable(false).show();
+                .setPositiveButton("Allow", (d, w) -> allow()).setNegativeButton("Its own folder", (d, w) -> begin()).setCancelable(false).show();
+    }
+
+    private void allow() {
+        if (Build.VERSION.SDK_INT < 30) {
+            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE}, ACCESS);
+            return;
+        }
+        for (Intent i : new Intent[]{new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())),
+                new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))}) {
+            try {
+                startActivityForResult(i, ACCESS);
+                return;
+            } catch (RuntimeException e) {
+                // not every phone has every one of these
+            }
+        }
+        say("This phone has no setting for that.");
+        begin();
+    }
+
+    private void carryOn() {
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+        } catch (RuntimeException e) {
+            say("In the phone's battery settings, set EDX Drive to Unrestricted.");
+        }
     }
 
     @Override
     public void onRequestPermissionsResult(int code, String[] what, int[] how) {
-        if (code == ACCESS) begin();
+        if (code == ACCESS) allowed();
+    }
+
+    /** Back from the phone's settings: a drive that's running already starts again to see the files. */
+    private void allowed() {
+        if (!asked) begin();
+        else DriveService.look(this);
     }
 
     private void begin() {
@@ -144,34 +218,87 @@ public class MainActivity extends Activity {
     }
 
     private void go() {
-        startForegroundService(new Intent(this, DriveService.class));
-        look(0);
-        take(getIntent());
+        turnOn();
+        look();
+        if (fresh) take(getIntent());
     }
 
-    /** Waits for the drive to say where its page is. */
-    private void look(int tries) {
+    private void turnOn() {
         try {
-            String url = new String(Files.readAllBytes(DriveService.ready(this).toPath())).trim();
-            home = url.substring(0, url.indexOf("/open"));
-            web.loadUrl(url);
-        } catch (IOException | RuntimeException e) {
-            if (tries > 150) wait.setText("EDX Drive couldn't start. Close it and open it again; if it still won't, please report it on GitHub.");
-            else main.postDelayed(() -> look(tries + 1), 100);
+            startForegroundService(new Intent(this, DriveService.class));
+        } catch (RuntimeException e) { // it isn't in front any more, so Android won't have it
+            android.util.Log.w("EDXDrive", "start", e);
         }
+    }
+
+    /** Follows the drive for as long as the app is in front: its page's address changes each time it starts. */
+    private final Runnable follow = new Runnable() {
+        @Override
+        public void run() {
+            if (!looking) return;
+            String url = null;
+            try {
+                url = new String(Files.readAllBytes(DriveService.ready(MainActivity.this).toPath())).trim();
+            } catch (IOException | RuntimeException e) {
+                // not yet
+            }
+            if (url != null && url.contains("/open")) {
+                tries = 0;
+                if (!url.equals(shown)) {
+                    shown = url;
+                    home = url.substring(0, url.indexOf("/open")) + "/";
+                    wait.setText("Starting EDX Drive…");
+                    web.loadUrl(url);
+                }
+            } else {
+                if (shown != null) {
+                    shown = null;
+                    web.setVisibility(View.INVISIBLE);
+                    wait.setVisibility(View.VISIBLE);
+                }
+                if (++tries == 40) turnOn(); // it had been turned off, or gave up
+                if (tries > 150) {
+                    String why = Trouble.last(MainActivity.this);
+                    wait.setText("EDX Drive couldn't start. Close it and open it again; if it still won't, please report this at github.com/Edx-X11/edx-cloud/issues" + (why.isEmpty() ? "." : ":\n\n" + why.substring(0, Math.min(700, why.length()))));
+                }
+            }
+            main.postDelayed(this, shown == null ? 100 : 1000);
+        }
+    };
+
+    private void look() {
+        if (looking || web == null) return;
+        looking = true;
+        tries = 0;
+        main.post(follow);
     }
 
     @Override
     protected void onStart() {
         super.onStart();
-        // it may have been turned off from its notification
-        if (home != null && !DriveService.ready(this).exists()) {
-            home = null;
-            web.setVisibility(View.INVISIBLE);
-            wait.setVisibility(View.VISIBLE);
-            startForegroundService(new Intent(this, DriveService.class));
-            look(0);
-        }
+        if (!asked || web == null) return;
+        if (!DriveService.ready(this).exists()) turnOn(); // it may have been turned off from its notification
+        look();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (asked) DriveService.look(this); // the permission may have been changed in the phone's settings
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        looking = false;
+        main.removeCallbacks(follow);
+    }
+
+    @Override
+    protected void onDestroy() {
+        looking = false;
+        main.removeCallbacksAndMessages(null);
+        super.onDestroy();
     }
 
     @Override
@@ -184,12 +311,17 @@ public class MainActivity extends Activity {
     /** Files shared from another app are copied into the drive. */
     private void take(Intent i) {
         List<Uri> l = new ArrayList<>();
+        if (i == null) return;
+        try { // another app made this, and may have put anything in it
         if (Intent.ACTION_SEND.equals(i.getAction())) {
             Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
             if (u != null) l.add(u);
         } else if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) {
             ArrayList<Uri> many = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-            if (many != null) l.addAll(many);
+            if (many != null) for (Object o : many) if (o instanceof Uri) l.add((Uri) o);
+        }
+        } catch (RuntimeException e) {
+            say("That couldn't be shared.");
         }
         if (l.isEmpty()) return;
         setIntent(new Intent());
@@ -202,6 +334,7 @@ public class MainActivity extends Activity {
                 if (!"content".equals(u.getScheme())) continue; // another app mustn't be able to point at this one's own files
                 try (InputStream in = getContentResolver().openInputStream(u)) {
                     File to = free(dir, name(u));
+                    if (in == null) throw new IOException("nothing there");
                     Files.copy(in, to.toPath());
                     n++;
                 } catch (IOException | RuntimeException e) {
@@ -247,7 +380,8 @@ public class MainActivity extends Activity {
                 v.put(MediaStore.Downloads.IS_PENDING, 1);
                 to = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
                 HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-                c.setRequestProperty("Cookie", cookie);
+                if (to == null) throw new IOException("Downloads isn't there");
+                if (cookie != null) c.setRequestProperty("Cookie", cookie);
                 if (c.getResponseCode() != 200) throw new IOException("it said " + c.getResponseCode());
                 try (InputStream in = c.getInputStream(); OutputStream out = getContentResolver().openOutputStream(to)) {
                     byte[] b = new byte[1 << 16];
@@ -272,7 +406,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int code, int how, Intent i) {
-        if (code == ACCESS) begin();
+        if (code == ACCESS) allowed();
         if (code != CHOOSE || chooser == null) return;
         Uri[] l = null;
         if (how == RESULT_OK && i != null) {
@@ -287,7 +421,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (web.canGoBack()) web.goBack();
+        if (web != null && web.canGoBack()) web.goBack();
         else moveTaskToBack(true);
     }
 }

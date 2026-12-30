@@ -19,6 +19,8 @@ Both are kept. The newer keeps its name, and the other is put beside it as `Lett
 
 ## Limits
 
+- Folders it isn't allowed into are left alone on both sides.
+- Two files whose names differ only in capitals can't both go to a phone, a Mac or Windows. It says so and leaves both alone.
 - It compares sizes and dates, and only reads a whole file when it has to.
 - Links (symlinks) aren't followed out of a location.
 - A backup in the same house isn't safe from fire or theft. Keep one somewhere else too.

@@ -14,6 +14,24 @@ In any other app, **Share → EDX Drive** copies files in.
 
 It can keep itself up to date: see [Updates](Updates).
 
+### Keep the phone's files in step
+
+1. On your computer, open EDX Drive and make a password in **Settings** if you haven't.
+2. On the phone, go to **Places → Sync and backup → Sync this phone**.
+3. Choose your computer, sign in to it, and tick what to sync: the camera, pictures, documents, or everything.
+
+- **Backup** copies new and changed files and never deletes. **Two-way sync** keeps both sides the same.
+- Photos keep their dates.
+- It waits for Wi-Fi unless you allow mobile data.
+- Allow **Keep syncing in the background** when it asks. Without that, Android pauses it while the screen is off. Even with it, a sleeping phone may take 15 minutes or so to notice a new file.
+- Android keeps `Android/data` and `Android/obb` closed to every app, so other apps' private data can't be synced.
+
+Said no to all files at first? **Sync and backup → Allow all files** asks again.
+
+### If it stops by itself
+
+EDX Drive starts again and tells you next time you open it, with a report you can read and send.
+
 ## iPhone and iPad
 
 iOS 15 or later. The `.ipa` isn't signed, because that takes a paid Apple developer account, so iOS won't open it by itself. A sideloading app signs it with your own Apple ID:

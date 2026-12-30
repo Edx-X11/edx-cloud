@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +40,8 @@ type Options struct {
 	Web    int    // for this computer's own address, or 0 for any that's free
 	NoLAN  bool   // don't listen to the network at all
 	Mobile bool
+	Phone  string // the phone's own files, if the app may use them
+	Name   string // what to call this device, if nobody has said
 }
 
 // App is EDX Drive while it runs.
@@ -101,6 +104,13 @@ func New(o Options) (*App, error) {
 		thumbs: make(chan struct{}, 2), background: context.Background(), quit: make(chan struct{}, 1)}
 	rand.Read(a.secret)
 	if a.cfg.Name == "" {
+		a.cfg.Name = strings.TrimSpace(o.Name)
+	}
+	if o.Mobile { // phones stop programs that take much memory
+		debug.SetMemoryLimit(220 << 20)
+		a.thumbs = make(chan struct{}, 1)
+	}
+	if a.cfg.Name == "" {
 		h, _ := os.Hostname()
 		h, _, _ = strings.Cut(h, ".")
 		if h == "" || h == "localhost" {
@@ -126,6 +136,9 @@ func New(o Options) (*App, error) {
 		}
 		l := a.cfg.addLocation(Location{Name: "Files", Kind: "folder", Path: o.Files})
 		a.cfg.Inbox = l.ID
+	}
+	if o.Phone != "" && a.cfg.PhoneLoc == "" { // only once: it can be taken out again
+		a.cfg.PhoneLoc = a.cfg.addLocation(Location{Name: "This phone", Kind: "folder", Path: o.Phone}).ID
 	}
 	for _, l := range a.cfg.Locations {
 		a.open(l)

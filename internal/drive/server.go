@@ -302,6 +302,9 @@ func (a *App) state(u *User, here bool) map[string]any {
 	}
 	out := map[string]any{"version": Version, "system": runtime.GOOS, "name": a.cfg.Name, "here": here, "user": u.Name, "admin": u.Admin, "ready": a.hasAdmin(),
 		"locations": locs, "shares": shares, "transfers": a.shown(u), "reach": reach, "mobile": a.opt.Mobile}
+	if a.opt.Mobile && u.Admin {
+		out["phone"] = map[string]any{"files": a.opt.Phone != "", "loc": a.cfg.PhoneLoc}
+	}
 	if x := a.cfg.user(u.Name); u.Name != "" && x != nil {
 		type app struct {
 			ID   string    `json:"id"`

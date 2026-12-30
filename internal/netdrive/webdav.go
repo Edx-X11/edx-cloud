@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -210,7 +211,18 @@ func (d *dav) Open(ctx context.Context, p string, from int64) (io.ReadCloser, in
 }
 
 func (d *dav) Put(ctx context.Context, p string, size int64, r io.Reader) error {
-	return d.close(d.do(ctx, "PUT", d.url(p, false), io.NopCloser(r), size, "Content-Type", "application/octet-stream"))
+	head := []string{"Content-Type", "application/octet-stream"}
+	if t, ok := ctx.Value(dated{}).(time.Time); ok && t.Unix() > 0 {
+		head = append(head, "X-OC-Mtime", strconv.FormatInt(t.Unix(), 10))
+	}
+	return d.close(d.do(ctx, "PUT", d.url(p, false), io.NopCloser(r), size, head...))
+}
+
+type dated struct{}
+
+// Dated says how old the file being put is, for drives that can remember it.
+func Dated(ctx context.Context, t time.Time) context.Context {
+	return context.WithValue(ctx, dated{}, t)
 }
 
 func (d *dav) Mkdir(ctx context.Context, p string) error {

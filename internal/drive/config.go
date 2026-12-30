@@ -88,7 +88,8 @@ type Config struct {
 	Jobs        []Job                      `json:"jobs,omitempty"`
 	Net         map[string]netdrive.Config `json:"net,omitempty"`
 	Trusted     []Trusted                  `json:"trusted,omitempty"`
-	Inbox       string                     `json:"inbox"` // location id that received files go to
+	PhoneLoc    string                     `json:"phoneLoc,omitempty"` // location id of the phone's own files
+	Inbox       string                     `json:"inbox"`              // location id that received files go to
 	Locations   []Location                 `json:"locations"`
 	Users       []User                     `json:"users"`
 	Shares      []Share                    `json:"shares"`

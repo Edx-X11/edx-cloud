@@ -618,11 +618,54 @@ async function activity(_, current) {
 
 // ------------------------------------------------------------------------------------- sync and backup
 
-const often = [[0, "Only when I ask"], [5, "Every 5 minutes"], [30, "Every half hour"], [60, "Every hour"], [360, "Every 6 hours"], [1440, "Every day"], [10080, "Every week"]];
+const often = [[0, "Only when I ask"], [5, "Every 5 minutes"], [15, "Every 15 minutes"], [30, "Every half hour"], [60, "Every hour"], [360, "Every 6 hours"], [1440, "Every day"], [10080, "Every week"]];
+// what the Android app can do that a page can't
+const droid = (what, ...a) => { try { return window.EDXApp?.[what]?.(...a); } catch { return undefined; } };
+const phoneCard = () => S.phone && window.EDXApp && h("div.card", h("h2", "This phone"), S.phone.files
+  ? [h("p", "Keep its photos and files in step with your computer, another EDX Drive, a NAS or a cloud."), h("div.row.wrap", h("button.main", { onclick: tried(syncPhone) }, icon("sync"), "Sync this phone"),
+    droid("rested") === false && h("button", { onclick: () => droid("rest") }, "Keep syncing in the background")), droid("rested") === false && h("p.dim", "Until you allow that, Android pauses syncing while the screen is off.")]
+  : [h("p", "EDX Drive can only reach a folder of its own. Allow it to use all files, and it can look after and sync everything on this phone."), h("button.main", { onclick: () => droid("files") }, icon("folder"), "Allow all files")]);
+async function syncPhone() {
+  const me = S.phone.loc, to0 = S.locations.filter(l => l.id !== me && l.can === "write" && l.kind !== "folder"), disks = S.locations.filter(l => l.id !== me && l.can === "write" && l.kind === "folder" && !(l.path || "").startsWith("/storage/emulated/"));
+  if (!loc(me)) return addLocation();
+  const dest = [...to0, ...disks];
+  if (!dest.length) {
+    let shut; const ul = h("ul.list", h("li.dim", "Looking…"));
+    look4().then(l => { l = l.filter(d => !d.via); fill(ul, l.length ? l.map(d => h("li", icon(devIcon(d)), h("div.grow", h("b", d.name), h("small", [d.system, d.ip].filter(Boolean).join(" · "))), h("button.main", { type: "button", onclick: tried(async () => { shut(); await netForm({ name: d.name, url: `https://${d.ip}:${d.port}/dav/` }); if (S.locations.some(x => x.kind === "network")) await syncPhone(); }) }, "Use this"))) : h("li.dim", "No other EDX Drive found. Open it on your computer, on the same Wi-Fi.")); }).catch(e => { fill(ul, h("li.dim", e.message)); });
+    const p = ask("Where should this phone's files go?", [h("p", "Choose your computer. You'll sign in with the name and password you made in EDX Drive there."), ul, h("button", { type: "button", onclick: tried(async () => { shut(); await addLocation(); }) }, icon("cloud"), "A NAS, cloud or SD card instead")], null, { wide: true });
+    shut = () => document.querySelector("dialog[open]")?.close(); return p;
+  }
+  const usual = ["DCIM", "Pictures", "Documents"], names = { DCIM: "Camera (DCIM)" };
+  const dirs = (await call("GET", "/api/list" + q({ loc: me, path: "" }))).filter(e => e.dir && e.name !== "Android" && !e.name.startsWith(".")).map(e => e.name).sort((a, b) => usual.includes(b) - usual.includes(a) || a.localeCompare(b));
+  const box = (v, label, on, note) => h("label.tick", h("input", { type: "checkbox", name: "dir:" + v, checked: on }), h("span", label, note && h("small", note)));
+  const all = box("", "Everything on this phone", false, "All of the folders below. Other apps' private data can't be reached: Android keeps it closed.");
+  const r = await ask("Sync this phone", [h("b", "What"), all, h("div", { style: "max-height:32vh;overflow:auto" }, dirs.map(d => box(d, names[d] || d, usual.includes(d)))),
+    h("label.field", h("span", "To"), h("select", { name: "to" }, dest.map(l => h("option", { value: l.id }, l.name)))), field("In a folder called", "under", { value: S.name, required: true, maxlength: 100 }),
+    h("label.field", h("span", "What it does"), h("select", { name: "mode" }, h("option", { value: "backup" }, "Backup: copy new and changed files, never delete"), h("option", { value: "both" }, "Two-way sync: changes and deletions go both ways"))),
+    h("label.field", h("span", "How often"), h("select", { name: "every" }, often.map(([v, t]) => h("option", { value: String(v), selected: v === 15 }, t)))),
+    h("label.tick", h("input", { type: "checkbox", name: "data" }), h("span", "Also on mobile data", h("small", "Otherwise it waits for Wi-Fi.")))], "Start", { wide: true, onsubmit: async f => {
+    const what = f["dir:"] ? [""] : dirs.filter(d => f["dir:" + d]);
+    if (!what.length) throw new Error("Choose at least one folder.");
+    const under = f.under.trim().replace(/[\/\\:*?"<>|]/g, "-").replace(/^\.+/, "") || "Phone";
+    for (const d of what) {
+      if (S.jobs.some(j => j.a.loc === me && (j.a.path === "." ? "" : j.a.path) === d && j.b.loc === f.to)) continue; // it's kept in step already
+      await call("POST", "/api/sync", { name: (names[d] || d || "Everything") + " on " + S.name.slice(0, 40), mode: f.mode, every: +f.every, data: !!f.data, a: { loc: me, path: d }, b: { loc: f.to, path: d ? join(under, d) : under } });
+    }
+    return true;
+  } });
+  if (r) { await refresh(); location.hash = to("sync"); if (droid("rested") === false && await ask("Keep syncing in the background?", h("p", "Android pauses apps while the screen is off. Allow EDX Drive to carry on, and your files stay in step by themselves."), "Allow")) droid("rest"); }
+}
+// the app says if the drive stopped by itself last time
+async function trouble() {
+  const t = droid("trouble"); if (!t) return;
+  droid("forget");
+  if (await ask("EDX Drive stopped by itself", [h("p", "It has started again. If this keeps happening, a report helps to get it fixed. You see it before it's sent, and it goes to the project's public page on GitHub."), h("details", h("summary.dim", "What happened"), h("pre", { style: "max-height:30vh;overflow:auto;white-space:pre-wrap;font-size:.75rem" }, t))], "Report it", { no: "Not now" }))
+    location.href = "https://github.com/Edx-X11/edx-cloud/issues/new" + q({ title: "Android: stopped by itself (" + S.version + ")", body: "What I was doing:\n\n\n```\n" + t.slice(0, 3500) + "\n```" });
+}
 async function sync() {
   const act = (id, what) => tried(async () => { await call("POST", "/api/sync/do", { id, do: what }); soon("state", refresh, 700); });
   const spot = p => (loc(p.loc)?.name || "?") + (p.path && p.path !== "." ? "/" + p.path : "");
-  fill(page, title("Sync and backup", S.jobs.length > 0 && h("button.main", { onclick: tried(newJob) }, icon("plus"), "New")), S.jobs.length ? S.jobs.map(j => {
+  fill(page, title("Sync and backup", S.jobs.length > 0 && h("button.main", { onclick: tried(newJob) }, icon("plus"), "New")), phoneCard(), S.jobs.length ? S.jobs.map(j => {
     const going = S.transfers.find(t => t.way === "sync" && t.who === j.name && t.state === "running");
     return h("div.card", h("div.row", h("h2.grow.cut", j.name), h("button.plain.icon.danger", { "aria-label": "Remove " + j.name, onclick: tried(async () => { if (await ask("Stop keeping “" + j.name + "”?", h("p", "The files stay where they are, on both sides."), "Remove", { danger: true })) { await call("POST", "/api/sync/do", { id: j.id, do: "remove" }); await refresh(); go(true); } }) }, icon("bin"))),
       h("p", spot(j.a), j.mode === "both" ? "  ⇄  " : "  →  ", spot(j.b)), h("p.dim", (j.mode === "both" ? "Two-way sync" : "Backup") + " · " + (often.find(o => o[0] === j.every)?.[1] || `Every ${j.every} minutes`).replace(/^./, c => c.toLowerCase())),
@@ -650,4 +693,4 @@ async function newJob() {
 }
 const about = () => h("p.dim", `EDX Drive ${S.version} · `, h("a", { href: "https://github.com/Edx-X11/edx-cloud/wiki", target: "_blank", rel: "noopener" }, "Help"), " · ", h("a", { href: "https://github.com/Edx-X11/edx-cloud", target: "_blank", rel: "noopener" }, "Source"));
 
-start().catch(oops);
+start().then(() => { if (S) return trouble(); }).catch(oops);

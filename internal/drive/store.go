@@ -266,7 +266,9 @@ func (f *folder) part(name string, flag int) (*os.File, string, error) {
 	}
 	hide(filepath.Join(f.path, hidden))
 	p := dir + "/" + name
-	x, err := f.root.OpenFile(p, flag, 0o600)
+	// other programs may read it once it's in place; until then the folder keeps them out. It isn't changed
+	// afterwards with Chmod: Android stops a program that does that by way of os.Root.
+	x, err := f.root.OpenFile(p, flag, 0o644)
 	return x, p, err
 }
 
@@ -305,8 +307,14 @@ func (f *folder) finish(tmp, p string) error {
 	if err := f.root.MkdirAll(path.Dir(p), 0o755); err != nil {
 		return err
 	}
-	f.root.Chmod(tmp, 0o644)
 	return f.root.Rename(tmp, p)
+}
+
+// setTime gives a copied file the date of the one it was made from.
+func (f *folder) setTime(p string, t time.Time) {
+	if !t.IsZero() && !f.barred(p, false) {
+		f.root.Chtimes(p, t, t)
+	}
 }
 
 func (f *folder) Mkdir(_ context.Context, p string) error {

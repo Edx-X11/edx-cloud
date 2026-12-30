@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path"
@@ -15,6 +16,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Edx-X11/edx-cloud/internal/nearby"
+	"github.com/Edx-X11/edx-cloud/internal/netdrive"
 )
 
 // Place is a folder in a location.
@@ -34,6 +38,7 @@ type Job struct {
 	Last  time.Time `json:"last,omitzero"`
 	Said  string    `json:"said,omitempty"`
 	Bad   bool      `json:"bad,omitempty"`
+	Data  bool      `json:"data,omitempty"` // on a phone: also when it isn't on Wi-Fi
 	Hold  bool      `json:"hold,omitempty"` // it wants the person to look before it goes on
 }
 
@@ -53,13 +58,25 @@ type syncer struct {
 	was  map[string]known
 	now  map[string]known
 	t    *Transfer
+	shut []string  // folders that one side wouldn't let us into: nothing is known about what's in them
+	kept time.Time // when what's known was last written down
+	keep func(map[string]known)
 
 	sent, got, gone, both int
 	wrong                 []string
 }
 
-// tree lists every file below a folder.
-func tree(ctx context.Context, s Store, top string) (map[string]Entry, error) {
+// passing is for what phones keep for themselves: unfinished files, their own bin, and small pictures of pictures.
+func passing(name string, dir bool) bool {
+	if dir {
+		return name == ".thumbnails"
+	}
+	return strings.HasPrefix(name, ".edx-") || strings.HasPrefix(name, ".pending-") || strings.HasPrefix(name, ".trashed-")
+}
+
+// tree lists every file below a folder, and the folders it wasn't let into. Android keeps some closed to every app.
+func tree(ctx context.Context, s Store, top string) (map[string]Entry, []string, error) {
+	var shut []string
 	out := map[string]Entry{}
 	var down func(rel string, deep int) error
 	down = func(rel string, deep int) error {
@@ -67,23 +84,46 @@ func tree(ctx context.Context, s Store, top string) (map[string]Entry, error) {
 			return errors.New("there's too much in there to keep in step")
 		}
 		l, err := s.List(ctx, path.Join(top, rel))
+		if deep > 0 && errors.Is(err, fs.ErrPermission) {
+			shut = append(shut, rel)
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 		for _, e := range l {
 			p := path.Join(rel, e.Name)
+			if passing(e.Name, e.Dir) {
+				continue
+			}
 			if e.Dir {
 				if err := down(p, deep+1); err != nil {
 					return err
 				}
-			} else if !strings.HasPrefix(e.Name, ".edx-") {
+			} else {
 				out[p] = e
 			}
 		}
 		return ctx.Err()
 	}
 	err := down("", 0)
-	return out, err
+	return out, shut, err
+}
+
+func (s *syncer) closed(p string) bool {
+	return slices.ContainsFunc(s.shut, func(d string) bool { return strings.HasPrefix(p, d+"/") })
+}
+
+// remember writes down what's known so far now and then, so that being stopped doesn't mean starting afresh.
+func (s *syncer) remember() {
+	if s.keep == nil || time.Since(s.kept) < 20*time.Second {
+		return
+	}
+	s.kept = time.Now()
+	m := make(map[string]known, len(s.was)+len(s.now))
+	maps.Copy(m, s.was)
+	maps.Copy(m, s.now)
+	s.keep(m)
 }
 
 func (s *syncer) problem(p string, err error) {
@@ -116,13 +156,16 @@ func (s *syncer) move(ctx context.Context, p string, fromA bool) bool {
 				}
 			}
 		}
-		if err := to.Put(ctx, pt, was.Size, &meter{&stopper{ctx, in}, func(n int64) {
+		if err := to.Put(netdrive.Dated(ctx, was.Mod), pt, was.Size, &meter{&stopper{ctx, in}, func(n int64) {
 			s.app.mu.RLock()
 			m := s.t.Moved
 			s.app.mu.RUnlock()
 			s.app.progress(s.t, m+n)
 		}}); err != nil {
 			return err
+		}
+		if f, ok := to.(*folder); ok {
+			f.setTime(pt, was.Mod)
 		}
 		after, err := from.Stat(ctx, pf)
 		if err != nil {
@@ -167,6 +210,9 @@ func (s *syncer) alike(ctx context.Context, p string, a, b Entry) bool {
 	if a.Size != b.Size {
 		return false
 	}
+	if d := a.Mod.Sub(b.Mod).Abs(); !a.Mod.IsZero() && d < 2*time.Second { // copied with its date: some places only keep whole seconds, or every other one
+		return true
+	}
 	x, e1 := digest(ctx, s.a, path.Join(s.pa, p))
 	y, e2 := digest(ctx, s.b, path.Join(s.pb, p))
 	return e1 == nil && e2 == nil && string(x) == string(y)
@@ -202,11 +248,12 @@ func (s *syncer) clash(ctx context.Context, p string, a, b Entry) {
 var errHold = errors.New("most of the files have gone from one side since last time, so nothing was changed. Is a disk missing? If you meant it, choose Go on anyway")
 
 func (s *syncer) run(ctx context.Context, force bool) error {
-	a, err := tree(ctx, s.a, s.pa)
+	a, shut, err := tree(ctx, s.a, s.pa)
 	if err != nil {
 		return fmt.Errorf("the first side can't be read: %w", err)
 	}
-	b, err := tree(ctx, s.b, s.pb)
+	b, shutB, err := tree(ctx, s.b, s.pb)
+	s.shut = append(shut, shutB...)
 	if errors.Is(err, fs.ErrNotExist) && len(s.was) == 0 && s.pb != "." { // it's made the first time
 		if err = s.b.Mkdir(ctx, s.pb); err != nil {
 			return fmt.Errorf("the folder %s isn't there and can't be made: %w", s.pb, err)
@@ -219,6 +266,9 @@ func (s *syncer) run(ctx context.Context, force bool) error {
 	if n := len(s.was); s.mode == "both" && n >= 5 && !force {
 		ga, gb := 0, 0
 		for p := range s.was {
+			if s.closed(p) {
+				continue
+			}
 			if _, ok := a[p]; !ok {
 				ga++
 			}
@@ -240,6 +290,10 @@ func (s *syncer) run(ctx context.Context, force bool) error {
 		}
 	}
 	slices.Sort(all)
+	same := map[string]int{} // names that are one and the same to a phone, a Mac or Windows
+	for _, p := range all {
+		same[strings.ToLower(p)]++
+	}
 	for _, p := range all {
 		if ctx.Err() != nil {
 			// what hasn't been looked at stays as it was known
@@ -253,6 +307,27 @@ func (s *syncer) run(ctx context.Context, force bool) error {
 		x, inA := a[p]
 		y, inB := b[p]
 		k, before := s.was[p]
+		s.remember()
+		if s.closed(p) {
+			if before {
+				s.now[p] = k
+			}
+			continue
+		}
+		if same[strings.ToLower(p)] > 1 && inA != inB {
+			// copying it could land on its near namesake, and deleting it could delete that
+			st, at := s.a, path.Join(s.pa, p)
+			if inA {
+				st, at = s.b, path.Join(s.pb, p)
+			}
+			if _, err := st.Stat(ctx, at); err == nil {
+				s.problem(p, errors.New("another file has the same name but for capitals, and one side can't tell them apart: rename one"))
+				if before {
+					s.now[p] = k
+				}
+				continue
+			}
+		}
 		newA := inA && (!before || x.Size != k.Size || !x.Mod.Equal(k.A))
 		newB := inB && (!before || y.Size != k.Size || !y.Mod.Equal(k.B))
 		if s.mode == "backup" {
@@ -343,6 +418,16 @@ func (a *App) runJob(ctx context.Context, id string, force bool) error {
 	if err == nil {
 		run, stop := context.WithCancel(ctx)
 		s.t = a.begin(&Transfer{Way: "sync", Who: j.Name, State: "running", cancel: stop})
+		s.kept, s.keep = time.Now(), func(m map[string]known) {
+			b, _ := json.Marshal(m)
+			if os.MkdirAll(filepath.Join(a.dir, "sync"), 0o700) == nil {
+				writePrivate(a.syncFile(id), b)
+			}
+		}
+		if a.opt.Mobile { // the app keeps the phone awake in between
+			fmt.Println("edx-busy")
+			defer fmt.Println("edx-idle")
+		}
 		err = s.run(run, force)
 		stop()
 		if len(s.now) > 0 || err == nil {
@@ -391,7 +476,7 @@ func (a *App) runJob(ctx context.Context, id string, force bool) error {
 		}
 		return nil
 	})
-	if bad {
+	if bad && !(j.Bad && j.Said == said) { // not the same thing every few minutes
 		a.record(Event{Who: "Sync", What: j.Name + ": " + said, Bad: true})
 	}
 	a.tell("files")
@@ -408,8 +493,9 @@ func (a *App) keepSyncing(ctx context.Context) {
 		}
 		a.mu.RLock()
 		var due []string
+		away := a.opt.Mobile && len(nearby.Addresses()) == 0
 		for _, j := range a.cfg.Jobs {
-			if j.Every > 0 && !j.Hold && time.Since(j.Last) >= time.Duration(j.Every)*time.Minute {
+			if j.Every > 0 && !j.Hold && (j.Data || !away) && time.Since(j.Last) >= time.Duration(j.Every)*time.Minute {
 				due = append(due, j.ID)
 			}
 		}

@@ -103,7 +103,7 @@ func dataDir() string {
 func options(name string, args []string) (*flag.FlagSet, *drive.Options, error) {
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	o := &drive.Options{Mobile: os.Getenv("EDX_DRIVE_MOBILE") != "", Web: 8442}
+	o := &drive.Options{Mobile: os.Getenv("EDX_DRIVE_MOBILE") != "", Web: 8442, Phone: os.Getenv("EDX_DRIVE_PHONE"), Name: os.Getenv("EDX_DRIVE_NAME")}
 	f.StringVar(&o.Dir, "data", dataDir(), "")
 	files := os.Getenv("EDX_DRIVE_FILES")
 	if files == "" {
